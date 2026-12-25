@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>إدارة شجرة العائلة</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="login" hidden>
+  <form id="login-form">
+    <h1>دخول الإدارة</h1>
+    <label>المستودع (user/repo)<input name="repo" required></label>
+    <label>رمز GitHub (Token)<input name="token" type="password" required autocomplete="off"></label>
+    <label>كلمة مرور الإدارة (12+)<input name="password" type="password" required minlength="12"></label>
+    <label>رمز العائلة (للإعداد الأول فقط)<input name="passcode" minlength="12"></label>
+    <button>دخول</button>
+  </form>
+</main>
+<div id="app" hidden><h1>إدارة الشجرة</h1><nav id="nav"></nav><div id="view"></div></div>
+<p id="msg" class="panel" role="status" hidden></p>
+<script type="module" src="admin.js"></script>
+</body>
+</html>

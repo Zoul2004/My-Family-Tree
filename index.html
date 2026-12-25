@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>شجرة العائلة</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="login" hidden>
+  <form id="login-form">
+    <h1>شجرة العائلة</h1>
+    <label>رمز العائلة<input name="passcode" type="password" required maxlength="128" autocomplete="current-password"></label>
+    <button>دخول</button>
+    <p class="msg" role="alert"></p>
+  </form>
+</main>
+<div id="app" hidden>
+  <header>
+    <h1>شجرة العائلة</h1>
+    <form id="search" role="search">
+      <input name="q" type="search" placeholder="ابحث بالاسم" aria-label="الاسم" maxlength="100">
+      <select name="gender" aria-label="الجنس"><option value="">الجنسان</option><option value="male">ذكور</option><option value="female">إناث</option></select>
+      <select name="tribe" aria-label="القبيلة"><option value="">كل القبائل</option></select>
+      <select name="village" aria-label="القرية"><option value="">كل القرى</option></select>
+      <button>بحث</button>
+    </form>
+    <button id="report" class="quiet">إرسال تصحيح أو اقتراح</button>
+    <button id="logout" class="quiet">خروج</button>
+  </header>
+  <ul id="results" aria-live="polite"></ul>
+  <section id="diagram" aria-label="مخطط الأسرة">
+    <div id="parents" class="row"></div>
+    <div id="focus" class="row"></div>
+    <div id="families"></div>
+  </section>
+  <details id="info" open><summary>التفاصيل</summary><div id="details"></div></details>
+  <details><summary>إحصاءات العائلة</summary><dl id="stats"></dl></details>
+</div>
+<dialog id="dialog">
+  <form id="report-form">
+    <h2>إرسال تصحيح أو اقتراح</h2>
+    <p id="about"></p>
+    <label>النوع<select name="submission_type"><option value="correction">تصحيح معلومة</option><option value="add_person">إضافة شخص</option><option value="story_source">قصة أو مصدر</option><option value="general_note">ملاحظة عامة</option></select></label>
+    <label>العنوان<input name="title" required maxlength="200"></label>
+    <label>التفاصيل<textarea name="message" required maxlength="1500" rows="4"></textarea></label>
+    <label>المصدر (اختياري)<input name="source_note" maxlength="300"></label>
+    <label>اسمك (اختياري)<input name="submitter_label" maxlength="80"></label>
+    <div class="row"><button>إرسال</button><button type="button" id="close" class="quiet">إغلاق</button></div>
+    <p class="msg" role="status"></p>
+  </form>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
