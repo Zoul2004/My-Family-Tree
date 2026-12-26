@@ -34,7 +34,7 @@ function person(v) {
   if (parents.length) section("الوالدان", row(parents));
   out.push(row([v.me], "current"));
   const list = el("dl");
-  for (const [t, x] of [["الاسم الكامل", v.full], ["الأب", v.father?.name], ["الأم", v.mother?.name], ["الميلاد", v.birth], ["الوفاة", v.death], ["ملاحظات", v.notes]])
+  for (const [t, x] of [["الأب", v.father?.name], ["الأم", v.mother?.name], ["الميلاد", v.birth], ["الوفاة", v.death], ["ملاحظات", v.notes]])
     if (x) list.append(el("dt", t), el("dd", x));
   out.push(list);
   const families = el("div", null, "families");
@@ -59,7 +59,7 @@ $("#login-form").onsubmit = async (e) => {
 };
 $("#search").onsubmit = (e) => {
   e.preventDefault();
-  const found = tree.search(new FormData(e.target).get("q")).slice(0, 50);
+  const found = tree.search(new FormData(e.target).get("q"));
   $("#results").replaceChildren(...(found.length ? found.map((p) => card({ ...p, label: p.name }, open)) : [el("span", "لا نتائج")]));
 };
 $("#all").onclick = () => { if (location.hash) location.hash = ""; else route(); };

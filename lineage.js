@@ -5,7 +5,7 @@ export function showDate(iso, precision, old) {
   const [y, m, d] = iso.split("-").map(Number);
   return precision === "year" ? String(y) : (precision === "approx" ? "حوالي " : "") + `${d} ${MONTHS[m - 1]} ${y}`;
 }
-const norm = (t) => t.replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+export const norm = (t) => t.replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
   .split(/\s+/).filter((w) => w && w !== "بن" && w !== "بنت").join(" ");
 
 export class Tree {
@@ -24,20 +24,26 @@ export class Tree {
     }
     return FAMILY;
   }
+  suffix(id) {
+    let l = this.lineage(id);
+    if (l === FAMILY && this.people.get(id).gender === "female") l += "ة";
+    return l ? `(${l})` : "";
+  }
   name(id, limit = 99) {
     const me = this.people.get(id);
     if (!me) return null;
     const parts = [], seen = new Set();
     for (let p = me; p && !seen.has(p) && parts.length < limit; p = this.people.get(p.father_id)) { seen.add(p); parts.push(p.first_name); }
-    return `${parts.join(" ")} ${this.lineage(id)}`.trim();
+    return `${parts.join(" ")} ${this.suffix(id)}`.trim();
   }
   title(id) {
     const nick = this.people.get(id)?.nickname;
-    return this.people.has(id) ? this.name(id, 4) + (nick ? ` (${nick})` : "") : null;
+    const p = this.people.get(id);
+    return p ? [p.first_name, nick && `«${nick}»`, this.suffix(id)].filter(Boolean).join(" ") : null;
   }
   brief(id) {
     const p = this.people.get(id);
-    return p ? { id, label: p.first_name + (p.nickname ? ` (${p.nickname})` : ""), name: this.title(id),
+    return p ? { id, label: p.first_name + (p.nickname ? ` (${p.nickname})` : ""), name: this.name(id, 3) + (p.nickname ? ` «${p.nickname}»` : ""),
       gender: p.gender, is_alive: !!p.is_alive } : null;
   }
   list(ids) {
@@ -72,7 +78,7 @@ export class Tree {
       relatives[f] = list.filter((y) => y.gender === "female");
     }
     const adopt = (from, to) => this.list(this.kafala.filter((k) => k[from] === id).map((k) => k[to]));
-    return { id, title: this.title(id), full: this.name(id), alive: !!p.is_alive,
+    return { id, title: this.title(id), alive: !!p.is_alive,
       birth: hide(id) ? null : showDate(p.birth_date, p.birth_precision, p.birth_display),
       death: showDate(p.death_date, p.death_precision, p.death_display), notes: hide(id) ? null : p.notes,
       father: this.brief(p.father_id), mother: this.brief(p.mother_id), me: this.brief(id),
@@ -81,7 +87,7 @@ export class Tree {
   }
   search(q = "") {
     const needle = norm(q);
-    return this.list([...this.people.values()].filter((p) => norm(`${this.name(p.person_id)} ${p.nickname || ""}`).includes(needle)).map((p) => p.person_id));
+    return this.list([...this.people.values()].filter((p) => norm(`${this.name(p.person_id)} ${p.nickname || ""}`).includes(needle)).map((p) => p.person_id)).sort((a, b) => a.name.localeCompare(b.name, "ar"));
   }
   // تخطيط الشجرة كاملة: كل شخص يظهر مرة، والقادم بالزواج يظهر تحت زوجه
   layout() {
