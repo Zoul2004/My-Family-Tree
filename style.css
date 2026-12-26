@@ -103,3 +103,8 @@ button.person{justify-content:flex-start}
   dl{grid-template-columns:1fr}dd{margin-bottom:.4rem}
   .families,.fields{grid-template-columns:1fr}
 }
+
+.report{border-inline-start:8px solid var(--c)}
+.report.new{--c:#1d6fd6}.report.doing{--c:#d9a400}.report.done{--c:#1f8a4c}.report.important{--c:#c62f27}
+.badge{display:inline-block;background:var(--c);color:#fff;border-radius:999px;padding:0 .8rem;font-size:.85rem}
+.report.doing .badge{color:#1a1a1a}

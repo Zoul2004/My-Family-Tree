@@ -1,8 +1,8 @@
 import { Tree, marriageText } from "./lineage.js";
-import { unseal, rows, toB64 } from "./store.js";
+import { unseal, rows, toB64, remoteInbox } from "./store.js";
 import { $, el, card, drawTree, decorate, skeleton, enter } from "./ui.js";
 const KEY = "family_passcode"; // يبقى حتى الخروج أو إغلاق التبويب
-let tree = null, current = null, focus = [];
+let inboxUrl = null, tree = null, current = null, focus = [];
 document.querySelectorAll("button").forEach(decorate);
 
 async function load(passcode) {
@@ -11,7 +11,9 @@ async function load(passcode) {
   skeleton($("#treeview"));
   const res = await fetch("data/family.json", { cache: "no-store" });
   if (!res.ok) throw new Error("تعذر تحميل البيانات");
-  tree = new Tree(rows(await unseal((await res.json()).public, passcode)), true);
+  const pub = await unseal((await res.json()).public, passcode);
+  inboxUrl = pub.inbox_url;
+  tree = new Tree(rows(pub), true);
   sessionStorage.setItem(KEY, passcode);
   $("#login").hidden = true;
   $("#app").hidden = false;
@@ -79,8 +81,20 @@ $("#all").onclick = () => { if (location.hash) location.hash = ""; else route();
 $("#logout").onclick = () => { sessionStorage.removeItem(KEY); location.href = location.pathname; };
 $("#report").onclick = () => { $("#about").textContent = current ? "بخصوص: " + tree.title(current) : ""; $("#dialog").showModal(); };
 $("#close").onclick = () => $("#dialog").close();
-$("#report-form").onsubmit = (e) => {
+$("#report-form").onsubmit = async (e) => {
   e.preventDefault();
+  if (inboxUrl) {
+    const form = e.target, msg = form.querySelector(".msg"), button = e.submitter;
+    button.disabled = true;
+    msg.textContent = "جارٍ الإرسال…";
+    try {
+      await remoteInbox(inboxUrl, { ...Object.fromEntries(new FormData(form)), action: "submit", target_id: current });
+      form.reset();
+      msg.textContent = "وصل بلاغك للمشرفين.";
+    } catch (err) { msg.textContent = "تعذر الإرسال: " + err.message; }
+    button.disabled = false;
+    return;
+  }
   const code = "FT1:" + toB64(JSON.stringify({ ...Object.fromEntries(new FormData(e.target)), target_id: current }));
   const box = el("textarea", code), share = el("a", "إرسال عبر واتساب");
   box.readOnly = true;

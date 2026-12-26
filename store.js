@@ -31,6 +31,14 @@ const DEFAULTS = {
   sponsorships_kafala: { child_id: null, guardian_id: null },
 };
 export const emptyData = (passcode) => ({ passcode, seq: 0, persons: [], marriages: [], sponsorships_kafala: [], inbox: [] });
+// الاستدعاء بنوع text/plain لتفادي طلب CORS التمهيدي
+export async function remoteInbox(url, body) {
+  if (!url.startsWith("https://script.google.com/")) throw new Error("رابط الصندوق غير صالح");
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(body) });
+  const out = await res.json();
+  if (out.error) throw new Error(out.error);
+  return out;
+}
 export const rows = (d) => [d.persons, d.marriages, d.sponsorships_kafala];
 
 export function upsert(d, name, body, id) {
@@ -115,6 +123,7 @@ export function publicCopy(d) {
   const hidden = new Set(d.persons.filter((p) => p.is_alive && p.public_visibility === "minimal").map((p) => p.person_id));
   const strip = (row, keys) => Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k)));
   return {
+    inbox_url: d.inbox_url || null,
     persons: d.persons.map((p) => strip(p, hidden.has(p.person_id) ? ["birth_date", "birth_display", "birth_sort_year", "birth_precision", "notes", "source_note"] : [])),
     marriages: d.marriages.map((m) => strip(m, ["source_note"])),
     sponsorships_kafala: d.sponsorships_kafala.map((k) => hidden.has(k.child_id) || hidden.has(k.guardian_id) ? strip(k, ["notes", "source_note"]) : k),

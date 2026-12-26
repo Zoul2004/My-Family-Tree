@@ -1,5 +1,5 @@
 import { Tree, norm, marriageText } from "./lineage.js";
-import { sync, importCsv, CSV_HEAD, seal, unseal, toB64, fromB64, emptyData, upsert, validate, merge, publicCopy, rows, TABLES } from "./store.js";
+import { sync, importCsv, CSV_HEAD, seal, unseal, toB64, fromB64, emptyData, upsert, validate, merge, publicCopy, rows, TABLES, remoteInbox } from "./store.js";
 import { card, drawTree, decorate, skeleton, toast, enter } from "./ui.js";
 const $ = (s) => document.querySelector(s);
 const role = "owner";
@@ -46,19 +46,31 @@ async function api(path, method = "GET", body) {
   const tree = () => new Tree(rows(data), false), next = structuredClone(data);
   if (a === "persons") return tree().search();
   if (b === "inbox") {
-    if (method === "GET") return next.inbox.filter((r) => r.status === "pending");
-    if (c) next.inbox.find((r) => r.submission_id === Number(c)).status = body.status;
-    else {
+    const old = (r) => r.done_at && Date.now() - r.done_at > 86400000;
+    if (method === "GET") return next.inbox.filter((r) => !old(r) && !["approved", "rejected", "archived"].includes(r.status));
+    if (c) {
+      const r = next.inbox.find((x) => x.submission_id === Number(c));
+      if (method === "DELETE") next.inbox = next.inbox.filter((x) => x !== r);
+      else Object.assign(r, { status: body.status, done_at: body.status === "done" ? Date.now() : null });
+    } else {
       const r = JSON.parse(fromB64(body.code.trim().replace(/^FT1:/, "")));
-      next.inbox.push({ submission_id: ++next.seq, status: "pending", title: String(r.title), target_id: r.target_id,
+      next.inbox.push({ submission_id: ++next.seq, status: "new", title: String(r.title), target_id: r.target_id,
         payload_json: JSON.stringify({ message: String(r.message) }), submitter_label: r.submitter_label, source_note: r.source_note });
     }
+    next.inbox = next.inbox.filter((r) => !old(r));
     return commit(next, "inbox");
   }
+  if (b === "inbox-settings") {
+    if (!body.url?.startsWith("https://script.google.com/") || (body.key || "").length < 16) throw new Error("أدخل رابط السكربت ومفتاحاً من 16 خانة على الأقل");
+    await remoteInbox(body.url, { action: "list", key: body.key });
+    next.inbox_url = body.url;
+    next.inbox_key = body.key;
+    return commit(next, "inbox settings");
+  }
   if (b === "snapshots") {
-    if (!c) return (await github("/commits?path=data/family.json&per_page=30")) || [];
+    if (!c) return (await github("/commits?path=data/family.json&per_page=100&since=" + new Date(Date.now() - 86400000).toISOString())) || [];
     const old = await download(c), restored = await unseal(old.file.admin, password);
-    return commit({ ...restored, passcode: data.passcode, inbox: data.inbox, seq: Math.max(data.seq, restored.seq) }, "restore");
+    return commit({ ...restored, inbox_url: data.inbox_url, inbox_key: data.inbox_key, passcode: data.passcode, inbox: data.inbox, seq: Math.max(data.seq, restored.seq) }, "restore");
   }
   if (b === "merge") { merge(next, body.keep_id, body.remove_id); return commit(next, "merge"); }
   if (b === "passcode") {
@@ -388,24 +400,44 @@ async function reviewPerson(id) {
   show(...nodes);
 }
 
+const STATES = { important: "مهم", new: "جديد", doing: "قيد العمل", done: "أُنجز" };
+const remote = async (action, extra) => data.inbox_url
+  ? (await remoteInbox(data.inbox_url, { action, key: data.inbox_key, ...extra })).list : [];
+
 async function inboxView() {
-  const rows_ = await api("/admin/inbox");
-  const paste = form("استيراد بلاغ", [["code", "الصق رمز البلاغ"]], {}, async (b) => { await api("/admin/inbox", "POST", b); await inboxView(); });
-  if (!rows_.length) return show(paste, el("p", "لا توجد بلاغات بانتظار المراجعة."));
-  show(paste, ...rows_.map((r) => {
-    const box = el("div", null, "panel");
-    box.append(el("h3", r.title), el("p", JSON.parse(r.payload_json).message),
-      el("p", `المرسل: ${r.submitter_label || "—"}، المصدر: ${r.source_note || "—"}`));
-    if (r.target_id) box.append(button("فتح السجل", async () => { await loadPeople(); await editPerson(r.target_id); }, true));
-    for (const [status, text] of [["approved", "قبول"], ["rejected", "رفض"], ["archived", "أرشفة"]])
-      box.append(button(text, async () => { await api("/admin/inbox/" + r.submission_id, "POST", { status }); await inboxView(); }));
+  const local = (await api("/admin/inbox")).map((r) => ({ ...r, local: true, id: r.submission_id,
+    status: STATES[r.status] ? r.status : "new", message: JSON.parse(r.payload_json).message }));
+  let online = [];
+  try { online = await remote("list"); } catch (e) { say(e.message); }
+  const order = Object.keys(STATES);
+  const list = [...online, ...local].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || (b.created || 0) - (a.created || 0));
+  const paste = el("details", null, "panel");
+  paste.append(el("summary", "استيراد بلاغ برمز"), form("استيراد", [["code", "الصق رمز البلاغ"]], {}, async (b) => { await api("/admin/inbox", "POST", b); await inboxView(); }));
+  show(button("تحديث الصندوق", inboxView, true), ...list.map((r) => {
+    const box = el("div", null, "panel report " + r.status), bar = el("div", null, "row");
+    box.append(el("span", STATES[r.status], "badge"), el("h3", r.title), el("p", r.message));
+    const info = [["المرسل", r.submitter_label], ["المصدر", r.source_note]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("، ");
+    if (info) box.append(el("small", info));
+    if (r.target_id) bar.append(button("فتح السجل", async () => { await loadPeople(); await editPerson(r.target_id); }, true));
+    const change = async (status) => {
+      if (r.local) await api("/admin/inbox/" + r.id, "POST", { status });
+      else await remote("update", { id: r.id, status });
+      await inboxView();
+    };
+    for (const [status, text] of Object.entries(STATES)) if (status !== r.status) bar.append(button(text, () => change(status), true));
+    if (r.status === "done") bar.append(button("حذف", async () => {
+      if (r.local) await api("/admin/inbox/" + r.id, "DELETE");
+      else await remote("delete", { id: r.id });
+      await inboxView();
+    }, true));
+    box.append(bar);
     return box;
-  }));
+  }), ...(list.length ? [] : [el("p", "لا توجد بلاغات.")]), paste);
 }
 
 async function snapshotsView() {
   const list = await api("/admin/snapshots");
-  show(el("p", "كل حفظ نسخة محفوظة في GitHub."), ...list.map((r) => {
+  show(el("p", "تظهر نسخ آخر 24 ساعة."), ...list.map((r) => {
     const box = el("div", `${r.commit.author.date}: ${r.commit.message}`, "panel");
     box.append(button("استعادة", async () => {
       if (!confirm("استبدال البيانات الحالية بهذه النسخة؟")) return;
@@ -419,6 +451,9 @@ async function snapshotsView() {
 async function ownerView() {
   await loadPeople();
   show(
+    form("صندوق البلاغات المباشر", [["url", "رابط Web app"], ["key", "مفتاح الصندوق ADMIN_KEY", "password"]], { url: data.inbox_url }, async (b) => {
+      await api("/admin/inbox-settings", "POST", { url: data.inbox_url, key: data.inbox_key, ...b });
+    }),
     form("دمج سجلين مكررين", [["keep_id", "السجل الباقي", "any"], ["remove_id", "السجل المحذوف", "any"]], {}, async (b) => {
       if (!confirm("تأكيد الدمج؟")) throw new Error("أُلغي الدمج");
       await api("/admin/merge", "POST", b);
@@ -443,6 +478,10 @@ async function start() {
   $("#nav").replaceChildren(...tabs.map(([t, view]) => button(t, async () => { $("#msg").hidden = true; await view(); enter($("#view")); })),
     button("خروج", () => { sessionStorage.removeItem(PASS); location.reload(); }, true));
   await personsView();
+  remote("list").then((list) => {
+    const n = list.filter((r) => r.status === "important").length;
+    if (n) toast(`بلاغات مهمة تنتظر النظر: ${n}`, "warn");
+  }).catch(() => {});
 }
 const SAVED = "family_admin_" + location.pathname, PASS = SAVED + "_pass";
 const stored = () => JSON.parse(localStorage.getItem(SAVED) || "null");
