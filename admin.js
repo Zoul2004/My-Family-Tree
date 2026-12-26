@@ -1,6 +1,6 @@
-import { Tree, norm } from "./lineage.js";
+import { Tree, norm, marriageText } from "./lineage.js";
 import { sync, importCsv, CSV_HEAD, seal, unseal, toB64, fromB64, emptyData, upsert, validate, merge, publicCopy, rows, TABLES } from "./store.js";
-import { card, drawTree } from "./ui.js";
+import { card, drawTree, decorate, skeleton, toast, enter } from "./ui.js";
 const $ = (s) => document.querySelector(s);
 const role = "owner";
 let people = [];
@@ -11,12 +11,7 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
-function say(text) {
-  const m = $("#msg");
-  m.textContent = text;
-  m.hidden = false;
-  m.scrollIntoView({ block: "nearest" });
-}
+const say = (text) => toast(text);
 let data = null, password = "", gh = null, sha = null;
 const FILE = "/contents/data/family.json";
 async function github(path, options = {}) {
@@ -33,6 +28,10 @@ async function download(ref) {
   return { sha: info.sha, file: JSON.parse(fromB64(blob.content)) };
 }
 async function commit(next, message, key = password) {
+  document.body.classList.add("busy");
+  try { await write(next, message, key); } finally { document.body.classList.remove("busy"); }
+}
+async function write(next, message, key) {
   delete next.person_affiliations;
   sync(next);
   validate(next);
@@ -63,6 +62,8 @@ async function api(path, method = "GET", body) {
   }
   if (b === "merge") { merge(next, body.keep_id, body.remove_id); return commit(next, "merge"); }
   if (b === "passcode") {
+    if (body.current_password !== password || body.current_passcode !== data.passcode) throw new Error("كلمة المرور أو الرمز الحالي غير صحيح");
+    if (!body.passcode && !body.password) throw new Error("أدخل رمزاً أو كلمة مرور جديدة");
     if (body.passcode) next.passcode = body.passcode;
     await commit(next, "passwords", body.password || password);
     localStorage.setItem(SAVED, JSON.stringify(await seal(gh, password)));
@@ -114,7 +115,7 @@ function button(text, action, quiet) {
   const b = el("button", text, quiet ? "quiet" : "");
   b.type = "button";
   b.onclick = () => Promise.resolve(action()).catch((e) => say(e.message));
-  return b;
+  return decorate(b);
 }
 
 // ---------- النماذج ----------
@@ -124,7 +125,7 @@ const STATUS = [["current", "قائم"], ["divorced", "طلاق"], ["widowed", "
 const PERSON = [["first_name", "الاسم الأول"], ["nickname", "اللقب"], ["gender", "الجنس", GENDER], ["father_id", "الأب", "male"], ["mother_id", "الأم", "female"],
   ["is_external_ref", "من خارج العائلة", NOYES], ["manual_lineage_name", "النسب"], ["birth_date", "تاريخ الميلاد", "date"], ["birth_precision", "دقة تاريخ الميلاد", PREC],
   ["is_alive", "على قيد الحياة", [["true", "نعم"], ["false", "لا"]]], ["death_date", "تاريخ الوفاة", "date"], ["death_precision", "دقة تاريخ الوفاة", PREC],
-  ["public_visibility", "ظهور للزوار", [["minimal", "محدود"], ["full", "كامل"]]], ["notes", "ملاحظات"]];
+  ["public_visibility", "ظهور للزوار", [["full", "كامل"], ["minimal", "محدود"]]], ["notes", "ملاحظات"]];
 const SPOUSE = [["spouse_id", "زوج/ة مسجل (اختياري)", "any"], ["spouse_name", "أو اسم زوج/ة جديد"], ["spouse_external", "الزوج/ة من خارج العائلة", NOYES],
   ["spouse_lineage", "نسب الزوج/ة"], ["status", "حالة الزواج", STATUS], ["start_date", "تاريخ الزواج", "date"], ["end_date", "تاريخ الانتهاء", "date"]];
 const RELATED = {
@@ -172,13 +173,22 @@ function form(title, fields, values, submit) {
       else input.rows = 4;
     }
     input.name = name;
-    const value = values[name];
+    let value = values[name], hint = null;
+    const old = values[{ birth_date: "birth_display", death_date: "death_display", start_date: "marriage_display", end_date: "end_display" }[name]];
+    if (value == null && old) {
+      const m = String(old).match(/^(\d{4})-(\d\d)-(\d\d)$/), dmy = String(old).match(/^(\d\d?)\/(\d\d?)\/(\d{4})$/);
+      if (m) value = old;
+      else if (dmy) value = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+      else hint = `المسجل سابقاً: ${old}`;
+    }
+    if (name === "manual_lineage_name" && !value) value = values.external_label;
     if (value != null) input.value = name.startsWith("is_") ? String(Boolean(value)) : value;
     input.dataset.start = values.saved ? input.value : "";
     inputs[name] = input;
     wraps[name] = el("label", label);
     if (finder) wraps[name].append(finder);
     wraps[name].append(input);
+    if (hint) wraps[name].append(el("small", hint));
     grid.append(wraps[name]);
   }
   const show_ = (name, on) => { if (wraps[name]) wraps[name].hidden = !on; };
@@ -192,7 +202,7 @@ function form(title, fields, values, submit) {
   };
   grid.onchange = toggle;
   toggle();
-  f.append(el("h2", title), grid, el("button", "حفظ"));
+  f.append(el("h2", title), grid, decorate(el("button", "حفظ")));
   f.onsubmit = (e) => {
     e.preventDefault();
     const body = {};
@@ -234,6 +244,9 @@ function addPerson(values, after) {
 }
 
 async function editPerson(id) {
+  focus = [id];
+  const same = shown === id && $("#view [data-person]"), y = scrollY;
+  const opened = same ? [...document.querySelectorAll("#view details")].map((d) => d.open) : [];
   await loadPeople();
   const found = await api("/admin/persons/" + id), p = found.person;
   const male = p.gender === "male", bar = el("nav"), area = el("div");
@@ -275,7 +288,7 @@ async function editPerson(id) {
   }, true));
   const extra = el("details", null, "panel");
   extra.append(el("summary", "إضافة عدة أبناء"), childrenForm(id));
-  const nodes = [button("→ الشجرة", treeView, true), el("h2", people.find((x) => x.id === id)?.name), bar, area, extra,
+  const nodes = [button("رجوع للشجرة", treeView, true), el("h2", people.find((x) => x.id === id)?.name), bar, area, extra,
     form("تعديل البيانات", PERSON, { ...p, saved: true }, async (b) => { await api("/admin/persons/" + id, "PATCH", b); await done(); })];
   for (const [path, [title, key, fields]] of Object.entries(RELATED)) {
     const box = el("details", null, "panel");
@@ -286,6 +299,9 @@ async function editPerson(id) {
     nodes.push(box);
   }
   show(...nodes);
+  shown = id;
+  bar.dataset.person = id;
+  if (same) { document.querySelectorAll("#view details").forEach((d, i) => { d.open = opened[i]; }); scrollTo(0, y); }
 }
 
 function importView() {
@@ -337,7 +353,7 @@ async function eventsView() {
   );
 }
 
-let editing = false;
+let editing = false, focus = [], shown = null;
 function treeView() {
   const box = el("section", null, "tree"), tree = new Tree(rows(data), false);
   const mode = el("div", null, "segment");
@@ -347,15 +363,21 @@ function treeView() {
     mode.append(b);
   }
   show(mode, box);
-  drawTree(box, tree, (id) => (editing ? editPerson(id) : reviewPerson(id)).catch((e) => say(e.message)));
+  drawTree(box, tree, (id) => (editing ? editPerson(id) : reviewPerson(id)).catch((e) => say(e.message)), focus);
 }
 
 async function reviewPerson(id) {
+  focus = [id];
   await loadPeople();
   const v = new Tree(rows(data), false).view(id), list = el("dl", null, "panel");
   for (const [t, x] of [["الأب", v.father?.name], ["الأم", v.mother?.name], ["الميلاد", v.birth], ["الوفاة", v.death], ["ملاحظات", v.notes]])
     if (x) list.append(el("dt", t), el("dd", x));
-  const nodes = [button("→ الشجرة", treeView, true), button("تعديل هذا الشخص", () => editPerson(id)), el("h2", v.title), list];
+  const nodes = [button("رجوع للشجرة", treeView, true), button("تعديل هذا الشخص", () => editPerson(id)), el("h2", v.title), el("p", v.lineages[0] ? `(${v.lineages[0]})` : "", "lineage"), el("small", v.lineages.slice(1).map((l) => `(${l})`).join(" ")), list];
+  list.append(el("dt", "الاسم الكامل"), el("dd", v.full));
+  for (const f of v.families) {
+    for (const m of f.marriages) list.append(el("dt", f.spouse?.name || "زواج"), el("dd", marriageText(m)));
+    if (f.children.length) nodes.push(button(`الأبناء في الشجرة: ${f.spouse?.first || f.spouse?.label || ""}`, () => { focus = f.children.map((c) => c.id); treeView(); focus = [id]; }, true));
+  }
   const groups = { "الوالدان": [v.father, v.mother].filter(Boolean), "الأزواج": v.families.map((f) => f.spouse).filter(Boolean),
     "الأبناء": v.families.flatMap((f) => f.children), ...v.groups };
   for (const [t, people_] of Object.entries(groups)) if (people_.length) {
@@ -402,9 +424,9 @@ async function ownerView() {
       await api("/admin/merge", "POST", b);
       await ownerView();
     }),
-    form("تغيير الرمز أو كلمة المرور (12+)", [["passcode", "رمز العائلة الجديد", "password"], ["password", "كلمة مرور الإدارة الجديدة", "password"]], {},
+    form("تغيير الرمز أو كلمة المرور (12+)", [["current_password", "كلمة مرور الإدارة الحالية", "password"], ["current_passcode", "رمز العائلة الحالي", "password"], ["passcode", "رمز العائلة الجديد", "password"], ["password", "كلمة مرور الإدارة الجديدة", "password"]], {},
       async (b) => {
-        if (Object.values(b).some((v) => v && v.length < 12)) throw new Error("12 خانة على الأقل");
+        if ([b.passcode, b.password].some((v) => v && v.length < 12)) throw new Error("12 خانة على الأقل");
         await api("/admin/passcode", "POST", b);
       }),
   );
@@ -417,8 +439,8 @@ function showLogin() {
 async function start() {
   $("#login").hidden = true;
   $("#app").hidden = false;
-  const tabs = [["الأفراد", personsView], ["مخطط الشجرة", treeView], ["أحداث وأبناء", eventsView], ["رفع ملف", importView], ["صندوق الوارد", inboxView], ["النسخ السابقة", snapshotsView], ["المالك", ownerView]];
-  $("#nav").replaceChildren(...tabs.map(([t, view]) => button(t, () => { $("#msg").hidden = true; return view(); })),
+  const tabs = [["الأفراد", personsView], ["مخطط الشجرة", treeView], ["أحداث وأبناء", eventsView], ["رفع ملف", importView], ["صندوق الوارد", inboxView], ["النسخ السابقة", snapshotsView], ["الاعدادات", ownerView]];
+  $("#nav").replaceChildren(...tabs.map(([t, view]) => button(t, async () => { $("#msg").hidden = true; await view(); enter($("#view")); })),
     button("خروج", () => { sessionStorage.removeItem(PASS); location.reload(); }, true));
   await personsView();
 }
@@ -434,6 +456,9 @@ function loginFields() {
   $("#forget").hidden = !has;
 }
 async function signIn(f) {
+  $("#login").hidden = true;
+  $("#app").hidden = false;
+  skeleton($("#view"));
   const saved = stored();
   gh = saved ? await unseal(saved, f.password) : { repo: f.repo.trim(), token: f.token.trim() };
   if (!(await github(""))) throw new Error("المستودع غير موجود أو الرمز لا يصل إليه");

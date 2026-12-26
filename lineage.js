@@ -8,6 +8,10 @@ export function showDate(iso, precision, old) {
 export const norm = (t) => t.replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
   .split(/\s+/).filter((w) => w && w !== "بن" && w !== "بنت").join(" ");
 
+export const marriageText = (m) => m.status === "current"
+  ? "زواج قائم" + (m.start ? ` من ${m.start}` : "")
+  : `من ${m.start || "تاريخ غير معروف"} إلى ${m.end || "تاريخ غير معروف"} · السبب: ${m.status === "divorced" ? "طلاق" : "وفاة"}`;
+
 export class Tree {
   constructor([people, marriages, kafala], visitor) {
     this.visitor = visitor;
@@ -15,31 +19,34 @@ export class Tree {
     this.marriages = marriages;
     this.kafala = kafala;
   }
-  lineage(id) {
-    const seen = new Set();
-    for (let p = this.people.get(id); p && !seen.has(p); p = this.people.get(p.father_id)) {
-      seen.add(p);
-      if (p.manual_lineage_name) return p.manual_lineage_name;
-      if (p.is_external_ref) return p.external_label || "";
-    }
-    return FAMILY;
+  lineages(id, seen = new Set()) {
+    const p = this.people.get(id);
+    if (!p || seen.has(id)) return [];
+    seen.add(id);
+    const own = p.manual_lineage_name || (p.is_external_ref && p.external_label);
+    if (own) return [own];
+    let list = [...this.lineages(p.father_id, seen), ...this.lineages(p.mother_id, seen)];
+    if (!list.length && !p.is_external_ref && !this.people.has(p.father_id) && !this.people.has(p.mother_id)) list = [FAMILY];
+    list = [...new Set(list)];
+    return list.includes(FAMILY) ? [FAMILY, ...list.filter((l) => l !== FAMILY)] : list;
   }
-  suffix(id) {
-    let l = this.lineage(id);
-    if (l === FAMILY && this.people.get(id).gender === "female") l += "ة";
-    return l ? `(${l})` : "";
+  labels(id) {
+    const female = this.people.get(id).gender === "female";
+    return this.lineages(id).map((l) => (female && l === FAMILY ? l + "ة" : l));
   }
-  name(id, limit = 99) {
-    const me = this.people.get(id);
-    if (!me) return null;
+  chain(id, limit = 99) {
     const parts = [], seen = new Set();
-    for (let p = me; p && !seen.has(p) && parts.length < limit; p = this.people.get(p.father_id)) { seen.add(p); parts.push(p.first_name); }
-    return `${parts.join(" ")} ${this.suffix(id)}`.trim();
+    for (let p = this.people.get(id); p && !seen.has(p) && parts.length < limit; p = this.people.get(p.father_id)) { seen.add(p); parts.push(p.first_name); }
+    return parts.join(" ");
+  }
+  name(id, limit) {
+    if (!this.people.has(id)) return null;
+    const main = this.labels(id)[0];
+    return this.chain(id, limit) + (main ? ` (${main})` : "");
   }
   title(id) {
-    const nick = this.people.get(id)?.nickname;
     const p = this.people.get(id);
-    return p ? [p.first_name, nick && `«${nick}»`, this.suffix(id)].filter(Boolean).join(" ") : null;
+    return p ? this.chain(id, 3) + (p.nickname ? ` «${p.nickname}»` : "") : null;
   }
   brief(id) {
     const p = this.people.get(id);
@@ -78,7 +85,7 @@ export class Tree {
       relatives[f] = list.filter((y) => y.gender === "female");
     }
     const adopt = (from, to) => this.list(this.kafala.filter((k) => k[from] === id).map((k) => k[to]));
-    return { id, title: this.title(id), alive: !!p.is_alive,
+    return { id, title: this.title(id), full: this.name(id), lineages: this.labels(id), alive: !!p.is_alive,
       birth: hide(id) ? null : showDate(p.birth_date, p.birth_precision, p.birth_display),
       death: showDate(p.death_date, p.death_precision, p.death_display), notes: hide(id) ? null : p.notes,
       father: this.brief(p.father_id), mother: this.brief(p.mother_id), me: this.brief(id),
@@ -93,6 +100,8 @@ export class Tree {
   layout() {
     const all = [...this.people.values()], get = (i) => this.people.get(i);
     const spouses = (id) => this.marriages.flatMap((m) => m.husband_id === id ? [m.wife_id] : m.wife_id === id ? [m.husband_id] : []);
+    // حالة آخر زواج مع هذا الطرف
+    const status = (a, b) => this.marriages.filter((m) => (m.husband_id === a && m.wife_id === b) || (m.wife_id === a && m.husband_id === b)).at(-1)?.status;
     const orphan = (p) => p && !get(p.father_id) && !get(p.mother_id);
     const married = new Set(all.filter((p) => orphan(p) && spouses(p.person_id).some((s) => !orphan(get(s)) ||
       (p.gender === "female" && orphan(get(s))))).map((p) => p.person_id));
@@ -101,7 +110,7 @@ export class Tree {
     let x = 0;
     const place = (id, depth) => {
       seen.add(id);
-      const node = { id, depth, spouses: this.list(spouses(id)), kids: [] };
+      const node = { id, depth, spouses: this.list(spouses(id)).map((s) => ({ ...s, status: status(id, s.id) })), kids: [] };
       for (const c of this.list(all.filter((p) => parent(p) === id).map((p) => p.person_id)))
         if (!seen.has(c.id)) node.kids.push(place(c.id, depth + 1));
       node.x = node.kids.length ? (node.kids[0].x + node.kids.at(-1).x) / 2 : x++;

@@ -10,8 +10,9 @@ test("الزواج والطلاق والوفاة والنسب والخصوصية
   save(d);
   const [a, f, m] = d.persons, w = d.marriages[0];
   let t = new Tree(rows(d), false);
-  assert.equal(t.title(m.person_id), "محمد «أبو حميد» (حسينابي)");
+  assert.equal(t.title(m.person_id), "محمد أحمد «أبو حميد»");
   assert.equal(t.name(f.person_id), "فاطمة (العامري)");
+  assert.deepEqual(t.labels(m.person_id), ["حسينابي", "العامري"]);
   assert.equal(showDate("2000-01-01"), "1 يناير 2000");
   Object.assign(a, { is_alive: 0, death_date: "2020-05-01" }); save(d);
   assert.deepEqual([w.status, w.end_date], ["widowed", "2020-05-01"]);
@@ -23,6 +24,7 @@ test("الزواج والطلاق والوفاة والنسب والخصوصية
   Object.assign(w, { status: "divorced", end_date: "2021-01-01" }); save(d);
   a.is_alive = 0; a.death_date = "2022-01-01"; save(d);
   assert.equal(w.end_date, "2021-01-01");
+  m.public_visibility = "minimal";
   assert.ok(!JSON.stringify(publicCopy(d)).includes("1975"));
   assert.equal(new Tree(rows(d), true).layout().some((n) => n.id === m.person_id), true);
 });

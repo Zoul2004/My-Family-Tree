@@ -25,7 +25,7 @@ export async function unseal(box, password) {
 
 export const TABLES = { persons: ["persons", "person_id"], marriages: ["marriages", "marriage_id"], kafala: ["sponsorships_kafala", "kafala_id"] };
 const DEFAULTS = {
-  persons: { first_name: "", nickname: null, gender: "male", is_alive: 1, public_visibility: "minimal", father_id: null, mother_id: null,
+  persons: { first_name: "", nickname: null, gender: "male", is_alive: 1, public_visibility: "full", father_id: null, mother_id: null,
     is_external_ref: 0, manual_lineage_name: null, birth_date: null, birth_precision: "exact", death_date: null, death_precision: "exact" },
   marriages: { husband_id: null, wife_id: null, status: "current", start_date: null, end_date: null },
   sponsorships_kafala: { child_id: null, guardian_id: null },
