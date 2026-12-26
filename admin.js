@@ -1,5 +1,6 @@
-import { Tree } from "./lineage.js";
-import { seal, unseal, toB64, fromB64, emptyData, upsert, validate, merge, publicCopy, rows, TABLES } from "./store.js";
+import { Tree, norm } from "./lineage.js";
+import { sync, importCsv, CSV_HEAD, seal, unseal, toB64, fromB64, emptyData, upsert, validate, merge, publicCopy, rows, TABLES } from "./store.js";
+import { card, drawTree } from "./ui.js";
 const $ = (s) => document.querySelector(s);
 const role = "owner";
 let people = [];
@@ -32,6 +33,8 @@ async function download(ref) {
   return { sha: info.sha, file: JSON.parse(fromB64(blob.content)) };
 }
 async function commit(next, message, key = password) {
+  delete next.person_affiliations;
+  sync(next);
   validate(next);
   const file = { admin: await seal(next, key), public: await seal(publicCopy(next), next.passcode) };
   const out = await github(FILE, { method: "PUT", body: JSON.stringify({ message, content: toB64(JSON.stringify(file)), sha: sha || undefined }) });
@@ -42,45 +45,7 @@ async function commit(next, message, key = password) {
 async function api(path, method = "GET", body) {
   const url = new URL(path, "https://local"), [a, b, c] = url.pathname.split("/").filter(Boolean);
   const tree = () => new Tree(rows(data), false), next = structuredClone(data);
-  if (b === "import") {
-    const text = String(body.text || "").trim();
-    let records;
-    if (text.startsWith("[") || text.startsWith("{")) records = JSON.parse(text);
-    else {
-      const lines = text.split(/\r?\n/).filter(Boolean);
-      const split = (line) => {
-        const out = []; let cur = "", quoted = false;
-        for (let i = 0; i < line.length; i++) {
-          const ch = line[i];
-          if (ch === '"' ) quoted = !quoted;
-          else if (ch === "," && !quoted) { out.push(cur.trim()); cur = ""; }
-          else cur += ch;
-        }
-        out.push(cur.trim()); return out;
-      };
-      const headers = split(lines.shift()).map((h) => h.trim());
-      records = lines.map((line) => Object.fromEntries(split(line).map((v, i) => [headers[i], v])));
-    }
-    if (!Array.isArray(records)) records = [records];
-    for (const r of records) {
-      const gender = r.gender === "female" || r.gender === "أنثى" ? "female" : "male";
-      const first_name = r.first_name || r.الاسم_الأول || r.الاسم || "";
-      if (!first_name.trim()) continue;
-      const p = { first_name, quad_name: r.quad_name || r.الاسم_الرباعي || null,
-        full_name: r.full_name || r.الاسم_الكامل || null, nickname: r.nickname || r.اللقب || null,
-        gender, is_alive: r.is_alive == null ? 1 : !["false","0","متوفى","dead"].includes(String(r.is_alive)),
-        is_external_ref: ["true","1","نعم","yes"].includes(String(r.is_external_ref || r.خارج_العائلة || "")),
-        birth_display: r.birth_display || r.الميلاد || null,
-        death_display: r.death_display || r.الوفاة || null,
-        public_visibility: r.public_visibility || "full",
-      };
-      upsert(next, "persons", p);
-    }
-    validate(next);
-    await commit(next, "import persons");
-    return { count: records.length };
-  }
-  if (a === "persons") return tree().search({}, 100000);
+  if (a === "persons") return tree().search();
   if (b === "inbox") {
     if (method === "GET") return next.inbox.filter((r) => r.status === "pending");
     if (c) next.inbox.find((r) => r.submission_id === Number(c)).status = body.status;
@@ -99,13 +64,41 @@ async function api(path, method = "GET", body) {
   if (b === "merge") { merge(next, body.keep_id, body.remove_id); return commit(next, "merge"); }
   if (b === "passcode") {
     if (body.passcode) next.passcode = body.passcode;
-    return commit(next, "passwords", body.password || password);
+    await commit(next, "passwords", body.password || password);
+    localStorage.setItem(SAVED, JSON.stringify(await seal(gh, password)));
+    return sessionStorage.setItem(PASS, password);
+  }
+  if (b === "import") { const n = importCsv(next, body.text); await commit(next, "import"); return { n }; }
+  if (b === "new") {
+    const { spouse_id, spouse_name, spouse_external, spouse_lineage, start_date, end_date, status, ...person } = body;
+    const id = upsert(next, "persons", person);
+    let other = spouse_id;
+    const male = person.gender !== "female";
+    if (!other && spouse_name) other = upsert(next, "persons", { first_name: spouse_name, gender: male ? "female" : "male",
+      is_external_ref: spouse_external === true, manual_lineage_name: spouse_lineage || null });
+    if (other) upsert(next, "marriages", { husband_id: male ? id : other, wife_id: male ? other : id, start_date: start_date || null, end_date: end_date || null, status: status || "current" });
+    await commit(next, "add");
+    return { id };
+  }
+  if (b === "children") {
+    const parent = data.persons.find((p) => p.person_id === body.parent_id);
+    if (!parent || !body.names) throw new Error("اختر الأب أو الأم واكتب الأسماء");
+    const male = parent.gender === "male";
+    const lines = body.names.split("\n").map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      const [name, g] = line.split(/[,،]/).map((x) => x.trim());
+      if (!["ذكر", "أنثى", "انثى"].includes(g)) throw new Error("اكتب كل سطر هكذا: الاسم، ذكر أو أنثى");
+      upsert(next, "persons", { first_name: name, gender: g === "ذكر" ? "male" : "female",
+        father_id: male ? parent.person_id : body.other_id || null, mother_id: male ? body.other_id || null : parent.person_id });
+    }
+    await commit(next, "children");
+    return { n: lines.length };
   }
   const [table, pk] = TABLES[b], id = c ? Number(c) : null;
   if (method === "GET") {
     const of = (t, ...cols) => data[t].filter((r) => cols.some((k) => r[k] === id));
     return { person: of("persons", "person_id")[0], marriages: of("marriages", "husband_id", "wife_id"),
-      kafala: of("sponsorships_kafala", "child_id", "guardian_id"), affiliations: of("person_affiliations", "person_id") };
+      kafala: of("sponsorships_kafala", "child_id", "guardian_id") };
   }
   if (method === "DELETE") {
     next[table] = next[table].filter((r) => r[pk] !== id);
@@ -124,78 +117,97 @@ function button(text, action, quiet) {
   return b;
 }
 
-// ---------- مولّد النماذج ----------
-const YESNO = [["true", "نعم"], ["false", "لا"]];
-const PERSON = [
-  ["quad_name", "الاسم الرباعي"], ["first_name", "الاسم الأول"], ["full_name", "الاسم الكامل"],
-  ["nickname", "اللقب"], ["gender", "الجنس", [["male", "ذكر"], ["female", "أنثى"]]],
-  ["is_alive", "على قيد الحياة", YESNO], ["public_visibility", "ظهور للزوار", [["minimal", "محدود"], ["full", "كامل"]]],
-  ["father_id", "الأب", "male"], ["mother_id", "الأم", "female"],
-  ["birth_display", "تاريخ الميلاد", "date"], ["death_display", "تاريخ الوفاة", "date"],
-  ["is_external_ref", "من خارج العائلة", [["false", "لا"], ["true", "نعم"]]], ["external_label", "تسمية الخارج عن العائلة"],
-  ["manual_lineage_name", "النسب اليدوي"], ["source_note", "المصدر"], ["notes", "ملاحظات"],
-];
+// ---------- النماذج ----------
+const GENDER = [["male", "ذكر"], ["female", "أنثى"]], NOYES = [["false", "لا"], ["true", "نعم"]];
+const PREC = [["exact", "دقيق"], ["year", "السنة فقط"], ["approx", "تقريبي"]];
+const STATUS = [["current", "قائم"], ["divorced", "طلاق"], ["widowed", "ترمل (بالوفاة)"]];
+const PERSON = [["first_name", "الاسم الأول"], ["nickname", "اللقب"], ["gender", "الجنس", GENDER], ["father_id", "الأب", "male"], ["mother_id", "الأم", "female"],
+  ["is_external_ref", "من خارج العائلة", NOYES], ["manual_lineage_name", "النسب"], ["birth_date", "تاريخ الميلاد", "date"], ["birth_precision", "دقة تاريخ الميلاد", PREC],
+  ["is_alive", "على قيد الحياة", [["true", "نعم"], ["false", "لا"]]], ["death_date", "تاريخ الوفاة", "date"], ["death_precision", "دقة تاريخ الوفاة", PREC],
+  ["public_visibility", "ظهور للزوار", [["minimal", "محدود"], ["full", "كامل"]]], ["notes", "ملاحظات"]];
+const SPOUSE = [["spouse_id", "زوج/ة مسجل (اختياري)", "any"], ["spouse_name", "أو اسم زوج/ة جديد"], ["spouse_external", "الزوج/ة من خارج العائلة", NOYES],
+  ["spouse_lineage", "نسب الزوج/ة"], ["status", "حالة الزواج", STATUS], ["start_date", "تاريخ الزواج", "date"], ["end_date", "تاريخ الانتهاء", "date"]];
 const RELATED = {
-  marriages: ["الزيجات", "marriage_id", [["husband_id", "الزوج", "male"], ["wife_id", "الزوجة", "female"],
-    ["status", "الحالة", [["current", "قائم"], ["divorced", "طلاق"], ["widowed", "ترمل"]]],
-    ["marriage_display", "تاريخ الزواج", "date"], ["end_display", "تاريخ الانتهاء", "date"], ["source_note", "المصدر"]]],
-  kafala: ["المتبنون", "kafala_id", [["child_id", "المتبنى", "any"], ["guardian_id", "المتبني", "any"],
-    ["notes", "ملاحظات"], ["source_note", "المصدر"]]],
+  marriages: ["الزيجات", "marriage_id", [["husband_id", "الزوج", "male"], ["wife_id", "الزوجة", "female"], ["status", "الحالة", STATUS],
+    ["start_date", "تاريخ الزواج", "date"], ["end_date", "تاريخ الانتهاء", "date"]]],
+  kafala: ["المتبنين", "kafala_id", [["child_id", "المتبنَّى", "any"], ["guardian_id", "المتبني", "any"], ["notes", "ملاحظات"]]],
 };
 
+function searchBox(select, options) {
+  const box = el("input");
+  box.type = "search";
+  box.placeholder = "ابحث بالاسم";
+  box.onkeydown = (e) => { if (e.key === "Enter") e.preventDefault(); };
+  box.oninput = () => {
+    const chosen = select.value, q = norm(box.value);
+    const found = options.filter(([v, t]) => v === "" || String(v) === chosen || norm(t).includes(q));
+    select.replaceChildren(...found.map(([v, t]) => new Option(t, v)));
+    select.value = chosen;
+    select.size = q ? Math.min(6, Math.max(2, found.length)) : 0;
+  };
+  select.addEventListener("change", () => { select.size = 0; });
+  return box;
+}
+
+// ربط شخص مسجل، أو إنشاء شخص جديد
+function linkOrNew(area, title, type, link, create) {
+  area.replaceChildren(form(title, [["chosen", "اختر شخصاً مسجلاً", type]], {}, async (b) => {
+    if (!b.chosen) throw new Error("اختر شخصاً أو اضغط «شخص جديد»");
+    await link(Number(b.chosen));
+  }), button("شخص جديد", create, true));
+}
+
 function form(title, fields, values, submit) {
-  const f = el("form", null, "panel"), grid = el("div", null, "fields");
+  const f = el("form", null, "panel"), grid = el("div", null, "fields"), inputs = {}, wraps = {};
   for (const [name, label, type] of fields) {
-    if (name === "manual_lineage_name" && role !== "owner") continue;
-    let input;
+    let input, finder = null;
     if (Array.isArray(type) || ["male", "female", "any"].includes(type)) {
       input = el("select");
-      const options = Array.isArray(type) ? type : [["", "—"],
-        ...people.filter((p) => type === "any" || p.gender === type).map((p) => [p.id, `${p.name} (#${p.id})`])];
+      const options = Array.isArray(type) ? type : [["", "—"], ...people.filter((p) => type === "any" || p.gender === type).map((p) => [p.id, `${p.name} #${p.id}`])];
       options.forEach(([v, t]) => input.add(new Option(t, v)));
+      if (!Array.isArray(type) || ["marriage_id", "person_id"].includes(name)) finder = searchBox(input, options);
     } else {
-      input = el("input");
-      input.type = type || "text";
+      input = el(type === "textarea" ? "textarea" : "input");
+      if (type !== "textarea") input.type = type || "text";
+      else input.rows = 4;
     }
     input.name = name;
     const value = values[name];
     if (value != null) input.value = name.startsWith("is_") ? String(Boolean(value)) : value;
     input.dataset.start = values.saved ? input.value : "";
-    const wrap = el("label", label);
-    wrap.dataset.field = name;
-    wrap.append(input);
-    grid.append(wrap);
+    inputs[name] = input;
+    wraps[name] = el("label", label);
+    if (finder) wraps[name].append(finder);
+    wraps[name].append(input);
+    grid.append(wraps[name]);
   }
-  const refreshConditions = () => {
-    const outside = grid.querySelector('[name=is_external_ref]');
-    const alive = grid.querySelector('[name=is_alive]');
-    const status = grid.querySelector('[name=status]');
-    for (const name of ["manual_lineage_name", "external_label"]) {
-      const wrap = grid.querySelector(`[data-field="${name}"]`);
-      if (wrap && outside) wrap.hidden = outside.value !== "true";
-    }
-    const death = grid.querySelector('[data-field="death_display"]');
-    if (death && alive) death.hidden = alive.value === "true";
-    const end = grid.querySelector('[data-field="end_display"]');
-    if (end && status) end.hidden = !["divorced", "widowed"].includes(status.value);
+  const show_ = (name, on) => { if (wraps[name]) wraps[name].hidden = !on; };
+  // كل حقل يُخفى فقط إذا كان الحقل المتحكم فيه موجوداً في النموذج
+  const toggle = () => {
+    const when = (control, test, ...names) => { if (inputs[control]) names.forEach((n) => show_(n, test(inputs[control].value))); };
+    when("is_external_ref", (v) => v === "true", "manual_lineage_name");
+    when("is_alive", (v) => v === "false", "death_date", "death_precision");
+    when("spouse_external", (v) => v === "true", "spouse_lineage");
+    when("status", (v) => v !== "current", "end_date");
   };
-  for (const input of grid.querySelectorAll("select")) input.onchange = refreshConditions;
-  refreshConditions();
+  grid.onchange = toggle;
+  toggle();
   f.append(el("h2", title), grid, el("button", "حفظ"));
   f.onsubmit = (e) => {
     e.preventDefault();
     const body = {};
-    for (const input of grid.querySelectorAll("input,select")) {
-      const { name, value } = input;
+    for (const [name, input] of Object.entries(inputs)) {
+      const { value } = input;
+      // الحقل المخفي للنسب يُمسح، وبقية الحقول المخفية تتولاها المزامنة
+      if (wraps[name].hidden) { if (name === "manual_lineage_name" && values[name]) body[name] = null; continue; }
       if (value === input.dataset.start) continue;
-      const numeric = name.endsWith("_id") || name.endsWith("_year");
-      body[name] = value === "" ? (name === "marriage_display" ? "" : null)
-        : name.startsWith("is_") ? value === "true" : numeric ? Number(value) : value;
+      body[name] = value === "" ? null : value === "true" || value === "false" ? value === "true" : name.endsWith("_id") ? Number(value) : value;
     }
     submit(body).then(() => say("تم الحفظ")).catch((err) => say(err.message));
   };
   return f;
 }
+const today = () => new Date().toLocaleDateString("en-CA");
 
 // ---------- الأقسام ----------
 const show = (...nodes) => $("#view").replaceChildren(...nodes);
@@ -203,35 +215,18 @@ const loadPeople = async () => { people = await api("/persons"); };
 
 async function personsView() {
   await loadPeople();
-  const filter = el("input"), list = el("div", null, "row");
+  const filter = el("input"), list = el("div", null, "people");
   filter.placeholder = "ابحث بالاسم";
-  const draw = () => list.replaceChildren(...people.filter((p) => p.name.includes(filter.value)).slice(0, 30)
+  const draw = () => list.replaceChildren(...people.filter((p) => norm(p.name).includes(norm(filter.value)))
     .map((p) => button(p.name, () => editPerson(p.id), true)));
   filter.oninput = draw;
   draw();
-  show(button("إضافة شخص", () => addPerson({})), button("استيراد عدة أشخاص", importView, true), filter, list);
-}
-
-async function importView() {
-  show(form("استيراد بيانات عدة أشخاص", [["text", "ملف JSON أو CSV"]],
-    {}, async (body) => {
-      const result = await api("/admin/import", "POST", body);
-      await personsView();
-      say(`تم استيراد ${result.count} سجل`);
-    }));
-  const input = el("input"); input.type = "file"; input.accept = ".json,.csv,text/csv,application/json";
-  input.onchange = async () => {
-    const file = input.files[0]; if (!file) return;
-    const text = await file.text();
-    const textarea = $("#view textarea"); if (textarea) textarea.value = text;
-  };
-  $("#view").prepend(el("p", "اختر ملفاً ثم اضغط حفظ. أعمدة CSV المقترحة: الاسم، الاسم_الرباعي، الاسم_الكامل، اللقب، الجنس، الميلاد، الوفاة، خارج_العائلة"));
-  $("#view").prepend(input);
+  show(button("إضافة شخص", () => addPerson({})), filter, list);
 }
 
 function addPerson(values, after) {
-  show(form("شخص جديد", PERSON, values, async (body) => {
-    const { id } = await api("/admin/persons", "POST", { ...values, ...body });
+  show(form("شخص جديد", [...PERSON, ...SPOUSE], values, async (body) => {
+    const { id } = await api("/admin/new", "POST", { ...values, ...body });
     if (after) await after(id);
     await loadPeople();
     await editPerson(id);
@@ -239,41 +234,134 @@ function addPerson(values, after) {
 }
 
 async function editPerson(id) {
-  const data = await api("/admin/persons/" + id), p = data.person;
-  const male = p.gender === "male", bar = el("nav");
+  await loadPeople();
+  const found = await api("/admin/persons/" + id), p = found.person;
+  const male = p.gender === "male", bar = el("nav"), area = el("div");
+  const patch = async (target, body) => { await api("/admin/persons/" + target, "PATCH", body); await editPerson(id); };
+  const done = async () => { await editPerson(id); };
+  const event = (title, fields, values, save) => area.replaceChildren(form(title, fields, values, async (b) => { await save({ ...values, ...b }); await done(); }));
   bar.append(
-    button("إضافة ابن/ابنة", () => addPerson({ [male ? "father_id" : "mother_id"]: id })),
-    button("إضافة زوج/زوجة", () => addPerson({ gender: male ? "female" : "male" }, async (n) => {
-      await api("/admin/marriages", "POST", male ? { husband_id: id, wife_id: n, status: "current" }
-        : { husband_id: n, wife_id: id, status: "current" });
-    })),
+    button("إضافة ابن/ابنة", () => linkOrNew(area, "ابن/ابنة", "any",
+      (n) => patch(n, { [male ? "father_id" : "mother_id"]: id }),
+      () => addPerson({ [male ? "father_id" : "mother_id"]: id }))),
+    button("إضافة أخ/أخت (أب مشترك)", () => {
+      if (!p.father_id) return say("أضف الأب أولاً");
+      linkOrNew(area, "أخ/أخت", "any", (n) => patch(n, { father_id: p.father_id }), () => addPerson({ father_id: p.father_id }));
+    }),
     ...[["father_id", "إضافة أب", "male"], ["mother_id", "إضافة أم", "female"]].filter(([k]) => !p[k])
-      .map(([k, t, gender]) => button(t, () => addPerson({ gender }, (n) => api("/admin/persons/" + id, "PATCH", { [k]: n })))),
+      .map(([k, t, gender]) => button(t, () => linkOrNew(area, t, gender, (n) => patch(id, { [k]: n }),
+        () => addPerson({ gender }, (n) => api("/admin/persons/" + id, "PATCH", { [k]: n }))))),
+    button("تسجيل زواج", () => event("زواج", [[male ? "wife_id" : "husband_id", male ? "الزوجة" : "الزوج", male ? "female" : "male"], ["start_date", "تاريخ الزواج", "date"]],
+      { [male ? "husband_id" : "wife_id"]: id }, (b) => api("/admin/marriages", "POST", b))),
+    button("تسجيل طلاق", () => {
+      const list = found.marriages.filter((m) => m.status === "current");
+      if (!list.length) return say("لا يوجد زواج قائم");
+      area.replaceChildren(...list.map((m) => {
+        const other = people.find((x) => x.id === (male ? m.wife_id : m.husband_id));
+        return form("طلاق من " + other?.name, [["end_date", "تاريخ الطلاق", "date"]], { end_date: today() }, async (b) => {
+          await api("/admin/marriages/" + m.marriage_id, "PATCH", { end_date: today(), ...b, status: "divorced" });
+          await done();
+        });
+      }));
+    }),
+    button("تسجيل تبني", () => event("تبني", [["child_id", "المتبنَّى", "any"], ["notes", "ملاحظات"]], { guardian_id: id }, (b) => api("/admin/kafala", "POST", b))),
   );
-  if (role === "owner") bar.append(button("حذف الشخص", async () => {
+  if (p.is_alive) bar.append(button("تسجيل وفاة", () => event("وفاة", [["death_date", "تاريخ الوفاة", "date"]], { death_date: today() },
+    (b) => api("/admin/persons/" + id, "PATCH", { ...b, is_alive: false }))));
+  bar.append(button("حذف الشخص", async () => {
     if (!confirm("حذف هذا الشخص؟")) return;
     await api("/admin/persons/" + id, "DELETE");
     await personsView();
   }, true));
-  const nodes = [bar, form(`تعديل #${id}`, PERSON, { ...p, saved: true },
-    async (body) => { await api("/admin/persons/" + id, "PATCH", body); await editPerson(id); })];
+  const extra = el("details", null, "panel");
+  extra.append(el("summary", "إضافة عدة أبناء"), childrenForm(id));
+  const nodes = [button("→ الشجرة", treeView, true), el("h2", people.find((x) => x.id === id)?.name), bar, area, extra,
+    form("تعديل البيانات", PERSON, { ...p, saved: true }, async (b) => { await api("/admin/persons/" + id, "PATCH", b); await done(); })];
   for (const [path, [title, key, fields]] of Object.entries(RELATED)) {
-    const extra = path === "affiliations" ? { person_id: id }
-      : path === "kafala" ? { child_id: id } : { [male ? "husband_id" : "wife_id"]: id };
     const box = el("details", null, "panel");
-    box.append(el("summary", `${title} (${data[path].length})`));
-    for (const row of data[path]) {
-      box.append(form(`تعديل #${row[key]}`, fields, { ...row, saved: true },
-        async (body) => { await api(`/admin/${path}/${row[key]}`, "PATCH", body); await editPerson(id); }),
-      button("حذف", async () => {
-        if (!confirm("تأكيد الحذف؟")) return;
-        await api(`/admin/${path}/${row[key]}`, "DELETE");
-        await editPerson(id);
-      }, true));
-    }
-    box.append(form("إضافة", fields, extra,
-      async (body) => { await api("/admin/" + path, "POST", { ...extra, ...body }); await editPerson(id); }));
+    box.append(el("summary", `${title} (${found[path].length})`));
+    for (const row of found[path]) box.append(
+      form("تعديل", fields, { ...row, saved: true }, async (b) => { await api(`/admin/${path}/${row[key]}`, "PATCH", b); await done(); }),
+      button("حذف", async () => { if (!confirm("تأكيد الحذف؟")) return; await api(`/admin/${path}/${row[key]}`, "DELETE"); await done(); }, true));
     nodes.push(box);
+  }
+  show(...nodes);
+}
+
+function importView() {
+  const file = el("input"), template = el("a", "تنزيل قالب CSV");
+  file.type = "file";
+  file.accept = ".csv";
+  template.download = "family-template.csv";
+  template.href = "data:text/csv;charset=utf-8," + encodeURIComponent("\ufeff" + CSV_HEAD +
+    "\n1,أحمد,,ذكر,,,2,1950-03-15,,لا,\n2,فاطمة,,أنثى,,,,,,نعم,العامري\n3,محمد,أبو حميد,ذكر,1,2,,1975-01-01,,لا,\n");
+  file.onchange = async () => {
+    if (!file.files[0] || !confirm("استيراد الملف؟")) return;
+    try { const { n } = await api("/admin/import", "POST", { text: await file.files[0].text() }); say(`تم استيراد ${n} شخصاً`); }
+    catch (e) { say(e.message); }
+    file.value = "";
+  };
+  show(el("p", "املأ القالب في Excel واحفظه بصيغة CSV UTF-8. احذف صفوف المثال. التاريخ 1950-03-15، و #12 يشير لشخص موجود."), template, file);
+}
+
+function childrenForm(parentId) {
+  const fields = [...(parentId ? [] : [["parent_id", "الأب أو الأم", "any"]]), ["other_id", "الطرف الآخر (اختياري)", "any"],
+    ["names", "الأبناء: سطر لكل ابن (الاسم، ذكر/أنثى)", "textarea"]];
+  return form("إضافة أبناء", fields, {}, async (b) => {
+    await api("/admin/children", "POST", { parent_id: parentId, ...b });
+    await loadPeople();
+    await (parentId ? editPerson(parentId) : eventsView());
+  });
+}
+
+async function eventsView() {
+  await loadPeople();
+  const name = (id) => people.find((p) => p.id === id)?.name;
+  const current = data.marriages.filter((m) => m.status === "current");
+  const living = data.persons.filter((p) => p.is_alive);
+  const after = async (promise) => { await promise; await eventsView(); };
+  show(
+    form("زواج", [["husband_id", "الزوج", "male"], ["wife_id", "الزوجة", "female"], ["start_date", "تاريخ الزواج", "date"]], {},
+      (b) => after(api("/admin/marriages", "POST", b))),
+    form("طلاق", [["marriage_id", "الزوجان", [["", "—"], ...current.map((m) => [m.marriage_id, `${name(m.husband_id)} + ${name(m.wife_id)}`])]],
+      ["end_date", "تاريخ الطلاق", "date"]], {}, (b) => {
+      if (!b.marriage_id || !b.end_date) return Promise.reject(new Error("اختر الزوجين والتاريخ"));
+      return after(api("/admin/marriages/" + Number(b.marriage_id), "PATCH", { end_date: b.end_date, status: "divorced" }));
+    }),
+    form("وفاة", [["person_id", "المتوفى", [["", "—"], ...people.filter((x) => living.some((p) => p.person_id === x.id)).map((x) => [x.id, x.name])]],
+      ["death_date", "تاريخ الوفاة", "date"]], {}, (b) => {
+      if (!b.person_id) return Promise.reject(new Error("اختر الشخص"));
+      return after(api("/admin/persons/" + Number(b.person_id), "PATCH", { is_alive: false, death_date: b.death_date || null }));
+    }),
+    childrenForm(),
+  );
+}
+
+let editing = false;
+function treeView() {
+  const box = el("section", null, "tree"), tree = new Tree(rows(data), false);
+  const mode = el("div", null, "segment");
+  for (const [value, text] of [[false, "وضع المراجعة"], [true, "وضع التعديل"]]) {
+    const b = button(text, () => { editing = value; treeView(); }, true);
+    b.setAttribute("aria-pressed", String(editing === value));
+    mode.append(b);
+  }
+  show(mode, box);
+  drawTree(box, tree, (id) => (editing ? editPerson(id) : reviewPerson(id)).catch((e) => say(e.message)));
+}
+
+async function reviewPerson(id) {
+  await loadPeople();
+  const v = new Tree(rows(data), false).view(id), list = el("dl", null, "panel");
+  for (const [t, x] of [["الأب", v.father?.name], ["الأم", v.mother?.name], ["الميلاد", v.birth], ["الوفاة", v.death], ["ملاحظات", v.notes]])
+    if (x) list.append(el("dt", t), el("dd", x));
+  const nodes = [button("→ الشجرة", treeView, true), button("تعديل هذا الشخص", () => editPerson(id)), el("h2", v.title), list];
+  const groups = { "الوالدان": [v.father, v.mother].filter(Boolean), "الأزواج": v.families.map((f) => f.spouse).filter(Boolean),
+    "الأبناء": v.families.flatMap((f) => f.children), ...v.groups };
+  for (const [t, people_] of Object.entries(groups)) if (people_.length) {
+    const row = el("div", null, "row");
+    row.append(...people_.map((p) => card(p, (n) => reviewPerson(n))));
+    nodes.push(el("h3", t), row);
   }
   show(...nodes);
 }
@@ -329,33 +417,52 @@ function showLogin() {
 async function start() {
   $("#login").hidden = true;
   $("#app").hidden = false;
-  const tabs = [["الأفراد", personsView], ["صندوق الوارد", inboxView], ["النسخ السابقة", snapshotsView], ["المالك", ownerView]];
+  const tabs = [["الأفراد", personsView], ["مخطط الشجرة", treeView], ["أحداث وأبناء", eventsView], ["رفع ملف", importView], ["صندوق الوارد", inboxView], ["النسخ السابقة", snapshotsView], ["المالك", ownerView]];
   $("#nav").replaceChildren(...tabs.map(([t, view]) => button(t, () => { $("#msg").hidden = true; return view(); })),
-    button("خروج", () => location.reload(), true));
+    button("خروج", () => { sessionStorage.removeItem(PASS); location.reload(); }, true));
   await personsView();
 }
-$("#login-form").onsubmit = async (e) => {
-  e.preventDefault();
-  try {
-    const f = Object.fromEntries(new FormData(e.target));
-    gh = { repo: f.repo.trim(), token: f.token.trim() };
-    if (!(await github(""))) throw new Error("المستودع غير موجود أو الرمز لا يصل إليه");
-    const current = await download();
-    if (current) {
-      sha = current.sha;
-      data = await unseal(current.file.admin, f.password);
-      password = f.password;
-    } else {
-      if (f.passcode.length < 12) throw new Error("أدخل رمز العائلة للإعداد الأول");
-      await commit(emptyData(f.passcode), "setup", f.password);
-    }
-    e.target.reset();
-    $("#msg").hidden = true;
-    await start();
-  } catch (err) {
-    say(err.message);
+const SAVED = "family_admin_" + location.pathname, PASS = SAVED + "_pass";
+const stored = () => JSON.parse(localStorage.getItem(SAVED) || "null");
+function loginFields() {
+  const has = !!stored();
+  for (const name of ["repo", "token", "passcode"]) {
+    const input = $(`#login-form [name=${name}]`);
+    input.parentElement.hidden = has;
+    input.required = !has && name !== "passcode";
   }
+  $("#forget").hidden = !has;
+}
+async function signIn(f) {
+  const saved = stored();
+  gh = saved ? await unseal(saved, f.password) : { repo: f.repo.trim(), token: f.token.trim() };
+  if (!(await github(""))) throw new Error("المستودع غير موجود أو الرمز لا يصل إليه");
+  const current = await download();
+  if (current) {
+    sha = current.sha;
+    data = await unseal(current.file.admin, f.password);
+    password = f.password;
+  } else {
+    if (!f.passcode || f.passcode.length < 12) throw new Error("أدخل رمز العائلة للإعداد الأول");
+    await commit(emptyData(f.passcode), "setup", f.password);
+  }
+  localStorage.setItem(SAVED, JSON.stringify(await seal(gh, password)));
+  sessionStorage.setItem(PASS, password);
+  $("#msg").hidden = true;
+  await start();
+}
+const fail = (err) => {
+  showLogin();
+  loginFields();
+  say(err.message.includes("401") ? "رمز GitHub منتهٍ أو مرفوض. اضغط «تغيير رمز GitHub»." : err.message);
 };
+$("#login-form").onsubmit = (e) => {
+  e.preventDefault();
+  signIn(Object.fromEntries(new FormData(e.target))).then(() => e.target.reset()).catch(fail);
+};
+$("#forget").onclick = () => { localStorage.removeItem(SAVED); sessionStorage.removeItem(PASS); $("#msg").hidden = true; loginFields(); };
 if (location.hostname.endsWith(".github.io"))
   $("[name=repo]").value = location.hostname.split(".")[0] + "/" + location.pathname.split("/")[1];
-showLogin();
+const remembered = sessionStorage.getItem(PASS);
+if (remembered && stored()) signIn({ password: remembered }).catch(fail);
+else { showLogin(); loginFields(); }
