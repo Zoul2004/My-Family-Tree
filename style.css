@@ -31,3 +31,11 @@ nav{display:flex;flex-wrap:wrap;gap:.4rem;margin-block:1rem}
 .panel{background:var(--card);border-radius:8px;padding:1rem;margin-block:.8rem;overflow-wrap:anywhere}
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:0 1rem}
 .panel input,.panel select{background:var(--bg);width:100%}
+[hidden]{display:none!important}
+#person-nav{display:flex;flex-wrap:wrap;gap:.4rem;margin:.8rem 0;padding:.6rem;border-block:1px solid var(--line)}
+#person-nav .person{min-width:auto;padding:.35rem .55rem}
+.diagram-toolbar{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
+#diagram{width:100%;min-height:24rem;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--card);touch-action:none;cursor:grab}
+#diagram-content{min-width:70rem;min-height:24rem;transform-origin:center top;transition:transform .08s}
+.person{box-shadow:0 2px 8px #0001}
+.person.deceased{background:linear-gradient(135deg,var(--card),color-mix(in srgb,var(--mute) 18%,var(--card)));color:var(--mute);text-decoration:line-through}

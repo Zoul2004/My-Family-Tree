@@ -24,18 +24,26 @@
     <form id="search" role="search">
       <input name="q" type="search" placeholder="ابحث بالاسم" aria-label="الاسم" maxlength="100">
       <select name="gender" aria-label="الجنس"><option value="">الجنسان</option><option value="male">ذكور</option><option value="female">إناث</option></select>
-      <select name="tribe" aria-label="القبيلة"><option value="">كل القبائل</option></select>
-      <select name="village" aria-label="القرية"><option value="">كل القرى</option></select>
       <button>بحث</button>
     </form>
     <button id="report" class="quiet">إرسال تصحيح أو اقتراح</button>
     <button id="logout" class="quiet">خروج</button>
   </header>
   <ul id="results" aria-live="polite"></ul>
+  <nav id="person-nav" aria-label="التنقل بين الأقارب"></nav>
+  <div class="diagram-toolbar">
+    <button id="back-tree" type="button" class="quiet">عرض الشجرة كاملة</button>
+    <button id="zoom-out" type="button" class="quiet">تصغير −</button>
+    <button id="zoom-in" type="button" class="quiet">تكبير +</button>
+    <button id="zoom-reset" type="button" class="quiet">إعادة الضبط</button>
+    <button id="download-tree" type="button" class="quiet">تنزيل صورة الشجرة</button>
+  </div>
   <section id="diagram" aria-label="مخطط الأسرة">
-    <div id="parents" class="row"></div>
-    <div id="focus" class="row"></div>
-    <div id="families"></div>
+    <div id="diagram-content">
+      <div id="parents" class="row"></div>
+      <div id="focus" class="row"></div>
+      <div id="families"></div>
+    </div>
   </section>
   <details id="info" open><summary>التفاصيل</summary><div id="details"></div></details>
   <details><summary>إحصاءات العائلة</summary><dl id="stats"></dl></details>
