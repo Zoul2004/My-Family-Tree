@@ -28,11 +28,12 @@ export const TABLES = {
   kafala: ["sponsorships_kafala", "kafala_id"], affiliations: ["person_affiliations", "affiliation_id"],
 };
 const DEFAULTS = {
-  persons: { first_name: "", gender: "male", is_alive: 1, public_visibility: "minimal", birth_precision: "unknown",
-    ...Object.fromEntries(["birth_display","birth_calendar","birth_sort_year","death_display","death_calendar","death_precision",
-      "death_sort_year","father_id","mother_id","external_label","manual_lineage_name","source_note","notes"].map((k) => [k, null])),
-    is_external_ref: 0 },
-  marriages: { husband_id: null, wife_id: null, status: "current", marriage_display: "" },
+  persons: { first_name: "", quad_name: null, full_name: null, nickname: null, gender: "male", is_alive: 1,
+    public_visibility: "minimal", birth_display: null, birth_sort_year: null, death_display: null,
+    death_sort_year: null, father_id: null, mother_id: null, external_label: null,
+    manual_lineage_name: null, is_external_ref: 0, source_note: null, notes: null },
+  marriages: { husband_id: null, wife_id: null, status: "current", marriage_display: null,
+    marriage_sort_year: null, end_display: null, end_sort_year: null, source_note: null },
   sponsorships_kafala: { child_id: null, guardian_id: null },
   person_affiliations: { person_id: null, origin_mode: "manual" },
 };
@@ -42,6 +43,45 @@ export const emptyData = (passcode) => ({ passcode, seq: 0, persons: [], marriag
 export function upsert(data, name, body, id) {
   const [table, pk] = TABLES[name];
   const clean = Object.fromEntries(Object.entries(body).map(([k, v]) => [k, typeof v === "boolean" ? Number(v) : v]));
+  if (name === "persons") {
+    if (id == null && clean.is_external_ref !== 1 && clean.is_external_ref !== true &&
+      clean.father_id == null && clean.mother_id == null)
+      clean.manual_lineage_name = clean.manual_lineage_name || "حسينابي";
+    if (clean.is_external_ref === 1 || clean.is_external_ref === true) {
+      clean.manual_lineage_name = null;
+      clean.external_label = clean.external_label || "خارج العائلة";
+    }
+    if (clean.birth_display) clean.birth_sort_year = Number(String(clean.birth_display).slice(0, 4)) || null;
+    if (clean.death_display) clean.death_sort_year = Number(String(clean.death_display).slice(0, 4)) || null;
+    if (clean.is_alive === 1 || clean.is_alive === true) {
+      clean.death_display = null;
+      clean.death_sort_year = null;
+    }
+    if (id != null) {
+      const person = data.persons.find((p) => p.person_id === id);
+      const becameDead = clean.is_alive === 0 || clean.is_alive === false ||
+        (clean.death_display && person?.is_alive === 0);
+      if (becameDead) {
+        const deathDate = clean.death_display || person?.death_display;
+        for (const m of data.marriages) {
+          if (m.husband_id === id || m.wife_id === id) {
+            m.status = "widowed";
+            m.end_display = deathDate || m.end_display || null;
+            m.end_sort_year = m.end_display ? Number(String(m.end_display).slice(0, 4)) || null : null;
+          }
+        }
+      }
+    }
+  }
+  if (name === "marriages") {
+    if (clean.marriage_display) clean.marriage_sort_year = Number(String(clean.marriage_display).slice(0, 4)) || null;
+    if (clean.status === "divorced" || clean.status === "widowed") {
+      if (clean.end_display) clean.end_sort_year = Number(String(clean.end_display).slice(0, 4)) || null;
+    } else {
+      clean.end_display = null;
+      clean.end_sort_year = null;
+    }
+  }
   if (id == null) data[table].push({ ...DEFAULTS[table], ...clean, [pk]: (id = ++data.seq) });
   else {
     const row = data[table].find((r) => r[pk] === id);

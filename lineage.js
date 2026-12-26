@@ -1,4 +1,12 @@
-const PRIVATE = ["birth_display","birth_calendar","birth_precision","death_display","death_calendar","death_precision","notes","source_note"];
+const PRIVATE = ["birth_display","birth_sort_year","death_display","death_sort_year","notes","source_note"];
+const MONTHS = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
+export function formatDate(value) {
+  if (!value) return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return value;
+  const day = Number(match[3]), month = Number(match[2]);
+  return `${day} ${MONTHS[month - 1] || ""} ${match[1]}`.trim();
+}
 const norm = (t) => t.replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
   .split(/\s+/).filter((w) => w && w !== "بن" && w !== "بنت").join(" ");
 
@@ -16,6 +24,8 @@ export class Tree {
   name(id, limit) {
     const me = this.people.get(id);
     if (!me) return null;
+    if (limit === 4 && me.quad_name) return me.quad_name;
+    if (!limit && me.full_name) return me.full_name;
     let parts = [], broken = true, seen = new Set();
     for (let p = me; p && !seen.has(p.person_id); p = this.people.get(p.father_id)) {
       seen.add(p.person_id);
@@ -23,10 +33,11 @@ export class Tree {
       if (p.is_external_ref && p.external_label) { parts.push(p.external_label); broken = false; break; }
       parts.push(p.first_name);
     }
+    if (!broken && limit) broken = parts.length > 0;
     if (limit && parts.length >= limit) { parts = parts.slice(0, limit); broken = false; }
     let text = parts[0];
-    if (parts.length > 1) text += (me.gender === "female" ? " بنت " : " بن ") + parts.slice(1).join(" بن ");
-    return broken ? text + " ..." : text;
+    if (parts.length > 1) text += " " + parts.slice(1).join(" ");
+    return limit ? text : (broken ? text + " حسينابي" : text);
   }
   hidden(id) {
     const p = this.people.get(id);
@@ -34,7 +45,8 @@ export class Tree {
   }
   brief(id) {
     const p = this.people.get(id);
-    return p ? { id, first_name: p.first_name, name: this.name(id, 4), gender: p.gender,
+    return p ? { id, first_name: p.first_name, name: this.name(id, 4), quad_name: p.quad_name || this.name(id, 4),
+      full_name: p.full_name || this.name(id), nickname: p.nickname || null, gender: p.gender,
       is_alive: !!p.is_alive, is_external: !!p.is_external_ref } : null;
   }
   ordered(ids) {
@@ -76,7 +88,7 @@ export class Tree {
   view(id) {
     const p = this.people.get(id);
     const person = { ...this.brief(id),
-      names: { full: this.name(id), quad: this.name(id, 4), quint: this.name(id, 5),
+      names: { full: p.full_name || this.name(id), quad: p.quad_name || this.name(id, 4),
         father_quad: this.name(p.father_id, 4), mother_quad: this.name(p.mother_id, 4) },
       affiliations: this.affils.filter((a) => a.person_id === id)
         .map(({ tribe, clan, village, origin_mode }) => ({ tribe, clan, village, origin_mode })) };

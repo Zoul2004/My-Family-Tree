@@ -42,6 +42,44 @@ async function commit(next, message, key = password) {
 async function api(path, method = "GET", body) {
   const url = new URL(path, "https://local"), [a, b, c] = url.pathname.split("/").filter(Boolean);
   const tree = () => new Tree(rows(data), false), next = structuredClone(data);
+  if (b === "import") {
+    const text = String(body.text || "").trim();
+    let records;
+    if (text.startsWith("[") || text.startsWith("{")) records = JSON.parse(text);
+    else {
+      const lines = text.split(/\r?\n/).filter(Boolean);
+      const split = (line) => {
+        const out = []; let cur = "", quoted = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"' ) quoted = !quoted;
+          else if (ch === "," && !quoted) { out.push(cur.trim()); cur = ""; }
+          else cur += ch;
+        }
+        out.push(cur.trim()); return out;
+      };
+      const headers = split(lines.shift()).map((h) => h.trim());
+      records = lines.map((line) => Object.fromEntries(split(line).map((v, i) => [headers[i], v])));
+    }
+    if (!Array.isArray(records)) records = [records];
+    for (const r of records) {
+      const gender = r.gender === "female" || r.gender === "أنثى" ? "female" : "male";
+      const first_name = r.first_name || r.الاسم_الأول || r.الاسم || "";
+      if (!first_name.trim()) continue;
+      const p = { first_name, quad_name: r.quad_name || r.الاسم_الرباعي || null,
+        full_name: r.full_name || r.الاسم_الكامل || null, nickname: r.nickname || r.اللقب || null,
+        gender, is_alive: r.is_alive == null ? 1 : !["false","0","متوفى","dead"].includes(String(r.is_alive)),
+        is_external_ref: ["true","1","نعم","yes"].includes(String(r.is_external_ref || r.خارج_العائلة || "")),
+        birth_display: r.birth_display || r.الميلاد || null,
+        death_display: r.death_display || r.الوفاة || null,
+        public_visibility: r.public_visibility || "full",
+      };
+      upsert(next, "persons", p);
+    }
+    validate(next);
+    await commit(next, "import persons");
+    return { count: records.length };
+  }
   if (a === "persons") return tree().search({}, 100000);
   if (b === "inbox") {
     if (method === "GET") return next.inbox.filter((r) => r.status === "pending");
@@ -87,28 +125,22 @@ function button(text, action, quiet) {
 }
 
 // ---------- مولّد النماذج ----------
-const CAL = [["", "—"], ["gregorian", "ميلادي"], ["hijri", "هجري"], ["mixed", "مختلط"]];
-const PREC = [["unknown", "غير معروف"], ["exact", "دقيق"], ["year", "السنة"], ["approx", "تقريبي"]];
 const YESNO = [["true", "نعم"], ["false", "لا"]];
 const PERSON = [
-  ["first_name", "الاسم الأول"], ["gender", "الجنس", [["male", "ذكر"], ["female", "أنثى"]]],
+  ["quad_name", "الاسم الرباعي"], ["first_name", "الاسم الأول"], ["full_name", "الاسم الكامل"],
+  ["nickname", "اللقب"], ["gender", "الجنس", [["male", "ذكر"], ["female", "أنثى"]]],
   ["is_alive", "على قيد الحياة", YESNO], ["public_visibility", "ظهور للزوار", [["minimal", "محدود"], ["full", "كامل"]]],
   ["father_id", "الأب", "male"], ["mother_id", "الأم", "female"],
-  ["birth_display", "تاريخ الميلاد"], ["birth_calendar", "تقويم الميلاد", CAL], ["birth_precision", "دقة الميلاد", PREC],
-  ["birth_sort_year", "سنة الميلاد للترتيب", "number"], ["death_display", "تاريخ الوفاة"],
-  ["death_calendar", "تقويم الوفاة", CAL], ["death_precision", "دقة الوفاة", PREC], ["death_sort_year", "سنة الوفاة للترتيب", "number"],
-  ["is_external_ref", "من خارج العائلة", [["false", "لا"], ["true", "نعم"]]], ["external_label", "تسمية الخارجي"],
+  ["birth_display", "تاريخ الميلاد", "date"], ["death_display", "تاريخ الوفاة", "date"],
+  ["is_external_ref", "من خارج العائلة", [["false", "لا"], ["true", "نعم"]]], ["external_label", "تسمية الخارج عن العائلة"],
   ["manual_lineage_name", "النسب اليدوي"], ["source_note", "المصدر"], ["notes", "ملاحظات"],
 ];
 const RELATED = {
   marriages: ["الزيجات", "marriage_id", [["husband_id", "الزوج", "male"], ["wife_id", "الزوجة", "female"],
     ["status", "الحالة", [["current", "قائم"], ["divorced", "طلاق"], ["widowed", "ترمل"]]],
-    ["marriage_display", "تاريخ الزواج"], ["marriage_sort_year", "سنة الزواج", "number"],
-    ["end_display", "تاريخ الانتهاء"], ["end_sort_year", "سنة الانتهاء", "number"], ["source_note", "المصدر"]]],
-  kafala: ["الكفالة", "kafala_id", [["child_id", "المكفول", "any"], ["guardian_id", "الكافل", "any"],
+    ["marriage_display", "تاريخ الزواج", "date"], ["end_display", "تاريخ الانتهاء", "date"], ["source_note", "المصدر"]]],
+  kafala: ["المتبنون", "kafala_id", [["child_id", "المتبنى", "any"], ["guardian_id", "المتبني", "any"],
     ["notes", "ملاحظات"], ["source_note", "المصدر"]]],
-  affiliations: ["الانتماءات", "affiliation_id", [["tribe", "القبيلة"], ["clan", "الفخذ"], ["village", "القرية"],
-    ["origin_mode", "النوع", [["manual", "يدوي"], ["inherited", "موروث"], ["external", "خارجي"]]], ["source_note", "المصدر"]]],
 };
 
 function form(title, fields, values, submit) {
@@ -130,9 +162,25 @@ function form(title, fields, values, submit) {
     if (value != null) input.value = name.startsWith("is_") ? String(Boolean(value)) : value;
     input.dataset.start = values.saved ? input.value : "";
     const wrap = el("label", label);
+    wrap.dataset.field = name;
     wrap.append(input);
     grid.append(wrap);
   }
+  const refreshConditions = () => {
+    const outside = grid.querySelector('[name=is_external_ref]');
+    const alive = grid.querySelector('[name=is_alive]');
+    const status = grid.querySelector('[name=status]');
+    for (const name of ["manual_lineage_name", "external_label"]) {
+      const wrap = grid.querySelector(`[data-field="${name}"]`);
+      if (wrap && outside) wrap.hidden = outside.value !== "true";
+    }
+    const death = grid.querySelector('[data-field="death_display"]');
+    if (death && alive) death.hidden = alive.value === "true";
+    const end = grid.querySelector('[data-field="end_display"]');
+    if (end && status) end.hidden = !["divorced", "widowed"].includes(status.value);
+  };
+  for (const input of grid.querySelectorAll("select")) input.onchange = refreshConditions;
+  refreshConditions();
   f.append(el("h2", title), grid, el("button", "حفظ"));
   f.onsubmit = (e) => {
     e.preventDefault();
@@ -161,7 +209,24 @@ async function personsView() {
     .map((p) => button(p.name, () => editPerson(p.id), true)));
   filter.oninput = draw;
   draw();
-  show(button("إضافة شخص", () => addPerson({})), filter, list);
+  show(button("إضافة شخص", () => addPerson({})), button("استيراد عدة أشخاص", importView, true), filter, list);
+}
+
+async function importView() {
+  show(form("استيراد بيانات عدة أشخاص", [["text", "ملف JSON أو CSV"]],
+    {}, async (body) => {
+      const result = await api("/admin/import", "POST", body);
+      await personsView();
+      say(`تم استيراد ${result.count} سجل`);
+    }));
+  const input = el("input"); input.type = "file"; input.accept = ".json,.csv,text/csv,application/json";
+  input.onchange = async () => {
+    const file = input.files[0]; if (!file) return;
+    const text = await file.text();
+    const textarea = $("#view textarea"); if (textarea) textarea.value = text;
+  };
+  $("#view").prepend(el("p", "اختر ملفاً ثم اضغط حفظ. أعمدة CSV المقترحة: الاسم، الاسم_الرباعي، الاسم_الكامل، اللقب، الجنس، الميلاد، الوفاة، خارج_العائلة"));
+  $("#view").prepend(input);
 }
 
 function addPerson(values, after) {
@@ -178,6 +243,10 @@ async function editPerson(id) {
   const male = p.gender === "male", bar = el("nav");
   bar.append(
     button("إضافة ابن/ابنة", () => addPerson({ [male ? "father_id" : "mother_id"]: id })),
+    button("إضافة زوج/زوجة", () => addPerson({ gender: male ? "female" : "male" }, async (n) => {
+      await api("/admin/marriages", "POST", male ? { husband_id: id, wife_id: n, status: "current" }
+        : { husband_id: n, wife_id: id, status: "current" });
+    })),
     ...[["father_id", "إضافة أب", "male"], ["mother_id", "إضافة أم", "female"]].filter(([k]) => !p[k])
       .map(([k, t, gender]) => button(t, () => addPerson({ gender }, (n) => api("/admin/persons/" + id, "PATCH", { [k]: n })))),
   );
