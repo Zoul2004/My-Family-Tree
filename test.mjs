@@ -1,20 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Tree } from "./lineage.js";
-import { emptyData, upsert, validate, merge, publicCopy, seal, unseal, rows } from "./store.js";
+import { Tree, showDate } from "./lineage.js";
+import { emptyData, upsert, validate, sync, publicCopy, importCsv, CSV_HEAD, rows } from "./store.js";
 
-test("البيانات والخصوصية والتشفير", async () => {
+const save = (d) => { sync(d); validate(d); };
+test("الزواج والطلاق والوفاة والنسب والخصوصية والاستيراد", () => {
   const d = emptyData("long-family-code");
-  const dad = upsert(d, "persons", { first_name: "أحمد", gender: "male" });
-  const son = upsert(d, "persons", { first_name: "محمد", gender: "male", father_id: dad, birth_display: "2000" });
-  validate(d);
-  assert.throws(() => validate({ ...d, persons: d.persons.map((p) => ({ ...p, father_id: p.person_id === dad ? son : dad })) }));
-  const pub = await unseal(await seal(publicCopy(d), d.passcode), d.passcode);
-  assert.ok(!JSON.stringify(pub).includes("2000") && !("passcode" in pub));
-  assert.equal(new Tree(rows(pub), true).view(son).person.names.full, "محمد بن أحمد ...");
-  const dup = upsert(d, "persons", { first_name: "أحمد", gender: "male" });
-  merge(d, dup, dad);
-  validate(d);
-  assert.equal(d.persons.find((p) => p.person_id === son).father_id, dup);
-  await assert.rejects(seal(d, "a").then((b) => unseal(b, "b")));
+  assert.equal(importCsv(d, CSV_HEAD + "\n1,أحمد,,ذكر,,,2,15/3/1950,,لا,\n2,فاطمة,,أنثى,,,,,,نعم,العامري\n3,محمد,أبو حميد,ذكر,1,2,,1975-01-01,,لا,"), 3);
+  save(d);
+  const [a, f, m] = d.persons, w = d.marriages[0];
+  let t = new Tree(rows(d), false);
+  assert.equal(t.title(m.person_id), "محمد أحمد حسينابي (أبو حميد)");
+  assert.equal(t.name(f.person_id), "فاطمة العامري");
+  assert.equal(showDate("2000-01-01"), "1 يناير 2000");
+  Object.assign(a, { is_alive: 0, death_date: "2020-05-01" }); save(d);
+  assert.deepEqual([w.status, w.end_date], ["widowed", "2020-05-01"]);
+  a.is_alive = 1; save(d);
+  assert.deepEqual([w.status, w.end_date], ["current", null]);
+  const other = upsert(d, "persons", { first_name: "علي", gender: "male" });
+  upsert(d, "marriages", { husband_id: other, wife_id: f.person_id });
+  assert.throws(() => save(d));
+  Object.assign(w, { status: "divorced", end_date: "2021-01-01" }); save(d);
+  a.is_alive = 0; a.death_date = "2022-01-01"; save(d);
+  assert.equal(w.end_date, "2021-01-01");
+  assert.ok(!JSON.stringify(publicCopy(d)).includes("1975"));
+  assert.equal(new Tree(rows(d), true).layout().some((n) => n.id === m.person_id), true);
 });

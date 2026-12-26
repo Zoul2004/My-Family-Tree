@@ -1,119 +1,110 @@
-const PRIVATE = ["birth_display","birth_calendar","birth_precision","death_display","death_calendar","death_precision","notes","source_note"];
-const norm = (t) => t.replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+export const FAMILY = "حسينابي";
+const MONTHS = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
+export function showDate(iso, precision, old) {
+  if (!iso) return old || null;
+  const [y, m, d] = iso.split("-").map(Number);
+  return precision === "year" ? String(y) : (precision === "approx" ? "حوالي " : "") + `${d} ${MONTHS[m - 1]} ${y}`;
+}
+const norm = (t) => t.replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
   .split(/\s+/).filter((w) => w && w !== "بن" && w !== "بنت").join(" ");
 
 export class Tree {
-  constructor([people, marriages, kafala, affils], visitor) {
+  constructor([people, marriages, kafala], visitor) {
     this.visitor = visitor;
     this.people = new Map(people.map((p) => [p.person_id, p]));
-    Object.assign(this, { marriages, kafala, affils });
+    this.marriages = marriages;
+    this.kafala = kafala;
   }
-  static async load(db, visitor) {
-    const res = await db.batch(["persons", "marriages ORDER BY marriage_sort_year, marriage_id",
-      "sponsorships_kafala", "person_affiliations"].map((t) => db.prepare("SELECT * FROM " + t)));
-    return new Tree(res.map((r) => r.results), visitor);
+  lineage(id) {
+    const seen = new Set();
+    for (let p = this.people.get(id); p && !seen.has(p); p = this.people.get(p.father_id)) {
+      seen.add(p);
+      if (p.manual_lineage_name) return p.manual_lineage_name;
+      if (p.is_external_ref) return p.external_label || "";
+    }
+    return FAMILY;
   }
-  name(id, limit) {
+  name(id, limit = 99) {
     const me = this.people.get(id);
     if (!me) return null;
-    let parts = [], broken = true, seen = new Set();
-    for (let p = me; p && !seen.has(p.person_id); p = this.people.get(p.father_id)) {
-      seen.add(p.person_id);
-      if (p.manual_lineage_name) { parts.push(...p.manual_lineage_name.trim().split(/\s+(?:بن|بنت)\s+/)); broken = false; break; }
-      if (p.is_external_ref && p.external_label) { parts.push(p.external_label); broken = false; break; }
-      parts.push(p.first_name);
-    }
-    if (limit && parts.length >= limit) { parts = parts.slice(0, limit); broken = false; }
-    let text = parts[0];
-    if (parts.length > 1) text += (me.gender === "female" ? " بنت " : " بن ") + parts.slice(1).join(" بن ");
-    return broken ? text + " ..." : text;
+    const parts = [], seen = new Set();
+    for (let p = me; p && !seen.has(p) && parts.length < limit; p = this.people.get(p.father_id)) { seen.add(p); parts.push(p.first_name); }
+    return `${parts.join(" ")} ${this.lineage(id)}`.trim();
   }
-  hidden(id) {
-    const p = this.people.get(id);
-    return this.visitor && p.is_alive === 1 && p.public_visibility === "minimal";
+  title(id) {
+    const nick = this.people.get(id)?.nickname;
+    return this.people.has(id) ? this.name(id, 4) + (nick ? ` (${nick})` : "") : null;
   }
   brief(id) {
     const p = this.people.get(id);
-    return p ? { id, first_name: p.first_name, name: this.name(id, 4), gender: p.gender,
-      is_alive: !!p.is_alive, is_external: !!p.is_external_ref } : null;
+    return p ? { id, label: p.first_name + (p.nickname ? ` (${p.nickname})` : ""), name: this.title(id),
+      gender: p.gender, is_alive: !!p.is_alive } : null;
   }
-  ordered(ids) {
-    const year = (i) => this.people.get(i).birth_sort_year || 9999;
-    return [...ids].sort((a, b) => year(a) - year(b) || a - b).map((i) => this.brief(i));
+  list(ids) {
+    const born = (i) => this.people.get(i).birth_date || "9999";
+    return [...new Set(ids)].filter((i) => this.people.has(i)).sort((a, b) => born(a).localeCompare(born(b)) || a - b).map((i) => this.brief(i));
   }
   children(id) {
     return [...this.people.values()].filter((p) => p.father_id === id || p.mother_id === id).map((p) => p.person_id);
   }
-  siblings(id) {
-    const me = this.people.get(id), out = { full: [], paternal: [], maternal: [], unspecified: [] };
-    for (const p of this.people.values()) {
-      if (p.person_id === id) continue;
-      const f = me.father_id && me.father_id === p.father_id, m = me.mother_id && me.mother_id === p.mother_id;
-      const kind = f && m ? "full" : f ? (me.mother_id && p.mother_id ? "paternal" : "unspecified")
-        : m ? (me.father_id && p.father_id ? "maternal" : "unspecified") : null;
-      if (kind) out[kind].push(p.person_id);
-    }
-    for (const k in out) out[k] = this.ordered(out[k]);
-    return out;
-  }
-  families(id) {
-    const male = this.people.get(id).gender === "male";
-    const [mine, theirs, other] = male ? ["husband_id", "wife_id", "mother_id"] : ["wife_id", "husband_id", "father_id"];
-    const groups = new Map();
-    const group = (k) => groups.get(k) || groups.set(k, { marriages: [], children: [] }).get(k);
-    for (const m of this.marriages) {
-      if (m[mine] !== id) continue;
-      const info = { status: m.status };
-      if (!this.hidden(m.husband_id) && !this.hidden(m.wife_id))
-        Object.assign(info, { start: m.marriage_display || null, end: m.end_display });
-      group(m[theirs]).marriages.push(info);
-    }
-    for (const c of this.children(id)) group(this.people.get(c)[other]).children.push(c);
-    return [...groups].map(([spouse, g]) => ({ spouse: this.brief(spouse), marriages: g.marriages,
-      children: this.ordered(g.children),
-      spouse_other_children: this.ordered(spouse ? this.children(spouse).filter((c) => !g.children.includes(c)) : []) }));
-  }
   view(id) {
-    const p = this.people.get(id);
-    const person = { ...this.brief(id),
-      names: { full: this.name(id), quad: this.name(id, 4), quint: this.name(id, 5),
-        father_quad: this.name(p.father_id, 4), mother_quad: this.name(p.mother_id, 4) },
-      affiliations: this.affils.filter((a) => a.person_id === id)
-        .map(({ tribe, clan, village, origin_mode }) => ({ tribe, clan, village, origin_mode })) };
-    if (!this.hidden(id)) for (const k of PRIVATE) person[k] = p[k];
-    const relatives = { paternal_uncles: [], paternal_aunts: [], maternal_uncles: [], maternal_aunts: [] };
-    for (const [side, parent] of [["paternal", p.father_id], ["maternal", p.mother_id]]) {
-      if (!this.people.has(parent)) continue;
-      for (const s of Object.values(this.siblings(parent)).flat())
-        relatives[`${side}_${s.gender === "male" ? "uncles" : "aunts"}`].push(s);
+    const p = this.people.get(id), hide = (i) => { const x = this.people.get(i); return this.visitor && x.is_alive && x.public_visibility === "minimal"; };
+    const others = [...this.people.values()].filter((x) => x !== p);
+    const same = (x, k) => p[k] != null && p[k] === x[k];
+    const sib = (f) => this.list(others.filter(f).map((x) => x.person_id));
+    const siblings = {
+      "إخوة أشقاء": sib((x) => same(x, "father_id") && same(x, "mother_id")),
+      "إخوة لأب": sib((x) => same(x, "father_id") && !same(x, "mother_id")),
+      "إخوة لأم": sib((x) => same(x, "mother_id") && !same(x, "father_id")),
+    };
+    const male = p.gender === "male", [mine, theirs, other] = male ? ["husband_id", "wife_id", "mother_id"] : ["wife_id", "husband_id", "father_id"];
+    const groups = new Map(), group = (k) => groups.get(k) || groups.set(k, { marriages: [], kids: [] }).get(k);
+    for (const m of this.marriages) if (m[mine] === id)
+      group(m[theirs]).marriages.push({ status: m.status, start: showDate(m.start_date, null, m.marriage_display), end: showDate(m.end_date, null, m.end_display) });
+    for (const c of this.children(id)) group(this.people.get(c)[other] ?? null).kids.push(c);
+    const relatives = {};
+    for (const [parent, m, f] of [[p.father_id, "الأعمام", "العمات"], [p.mother_id, "الأخوال", "الخالات"]]) {
+      const x = this.people.get(parent);
+      if (!x) continue;
+      const list = this.list([...this.people.values()].filter((y) => y !== x &&
+        ((x.father_id != null && x.father_id === y.father_id) || (x.mother_id != null && x.mother_id === y.mother_id))).map((y) => y.person_id));
+      relatives[m] = list.filter((y) => y.gender === "male");
+      relatives[f] = list.filter((y) => y.gender === "female");
     }
-    const kafala = { guardians: [], sponsored: [] };
-    for (const k of this.kafala)
-      for (const [field, oth, key] of [["child_id", "guardian_id", "guardians"], ["guardian_id", "child_id", "sponsored"]]) {
-        if (k[field] !== id) continue;
-        const item = this.brief(k[oth]);
-        if (!this.hidden(id) && !this.hidden(k[oth])) item.notes = k.notes;
-        kafala[key].push(item);
-      }
-    return { person, father: this.brief(p.father_id), mother: this.brief(p.mother_id),
-      families: this.families(id), siblings: this.siblings(id), relatives, kafala };
+    const adopt = (from, to) => this.list(this.kafala.filter((k) => k[from] === id).map((k) => k[to]));
+    return { id, title: this.title(id), full: this.name(id), alive: !!p.is_alive,
+      birth: hide(id) ? null : showDate(p.birth_date, p.birth_precision, p.birth_display),
+      death: showDate(p.death_date, p.death_precision, p.death_display), notes: hide(id) ? null : p.notes,
+      father: this.brief(p.father_id), mother: this.brief(p.mother_id), me: this.brief(id),
+      families: [...groups].map(([s, g]) => ({ spouse: this.brief(s), marriages: g.marriages, children: this.list(g.kids) })),
+      groups: { ...siblings, ...relatives, "المتبني": adopt("child_id", "guardian_id"), "المتبنَّون": adopt("guardian_id", "child_id") } };
   }
-  search({ q = "", gender, alive, tribe, village }, limit) {
+  search(q = "") {
     const needle = norm(q);
-    const ids = [...this.people.values()].filter((p) =>
-      (!gender || p.gender === gender) && (alive == null || String(!!p.is_alive) === alive) &&
-      (!(tribe || village) || this.affils.some((a) => a.person_id === p.person_id &&
-        (!tribe || a.tribe === tribe) && (!village || a.village === village))) &&
-      norm(this.name(p.person_id)).includes(needle)).map((p) => p.person_id);
-    return this.ordered(ids).slice(0, limit);
+    return this.list([...this.people.values()].filter((p) => norm(`${this.name(p.person_id)} ${p.nickname || ""}`).includes(needle)).map((p) => p.person_id));
   }
-  filters() {
-    const uniq = (k) => [...new Set(this.affils.map((a) => a[k]).filter(Boolean))].sort();
-    return { tribe: uniq("tribe"), village: uniq("village") };
-  }
-  stats() {
-    const all = [...this.people.values()], count = (f) => all.filter(f).length;
-    return { total: all.length, male: count((p) => p.gender === "male"), female: count((p) => p.gender === "female"),
-      alive: count((p) => p.is_alive), marriages: this.marriages.length };
+  // تخطيط الشجرة كاملة: كل شخص يظهر مرة، والقادم بالزواج يظهر تحت زوجه
+  layout() {
+    const all = [...this.people.values()], get = (i) => this.people.get(i);
+    const spouses = (id) => this.marriages.flatMap((m) => m.husband_id === id ? [m.wife_id] : m.wife_id === id ? [m.husband_id] : []);
+    const orphan = (p) => p && !get(p.father_id) && !get(p.mother_id);
+    const married = new Set(all.filter((p) => orphan(p) && spouses(p.person_id).some((s) => !orphan(get(s)) ||
+      (p.gender === "female" && orphan(get(s))))).map((p) => p.person_id));
+    const parent = (p) => [p.father_id, p.mother_id].find((i) => get(i) && !married.has(i)) ?? get(p.father_id)?.person_id ?? get(p.mother_id)?.person_id;
+    const nodes = [], seen = new Set();
+    let x = 0;
+    const place = (id, depth) => {
+      seen.add(id);
+      const node = { id, depth, spouses: this.list(spouses(id)), kids: [] };
+      for (const c of this.list(all.filter((p) => parent(p) === id).map((p) => p.person_id)))
+        if (!seen.has(c.id)) node.kids.push(place(c.id, depth + 1));
+      node.x = node.kids.length ? (node.kids[0].x + node.kids.at(-1).x) / 2 : x++;
+      nodes.push(node);
+      return node;
+    };
+    for (const p of all) if (parent(p) == null && !married.has(p.person_id)) place(p.person_id, 0);
+    const shown = new Set(nodes.flatMap((n) => [n.id, ...n.spouses.map((s) => s.id)]));
+    for (const p of all) if (!shown.has(p.person_id) && !seen.has(p.person_id)) place(p.person_id, 0);
+    return nodes;
   }
 }

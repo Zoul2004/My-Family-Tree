@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data:; base-uri 'none'">
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
@@ -21,24 +21,14 @@
 <div id="app" hidden>
   <header>
     <h1>شجرة العائلة</h1>
-    <form id="search" role="search">
-      <input name="q" type="search" placeholder="ابحث بالاسم" aria-label="الاسم" maxlength="100">
-      <select name="gender" aria-label="الجنس"><option value="">الجنسان</option><option value="male">ذكور</option><option value="female">إناث</option></select>
-      <select name="tribe" aria-label="القبيلة"><option value="">كل القبائل</option></select>
-      <select name="village" aria-label="القرية"><option value="">كل القرى</option></select>
-      <button>بحث</button>
-    </form>
-    <button id="report" class="quiet">إرسال تصحيح أو اقتراح</button>
+    <form id="search" role="search"><input name="q" type="search" placeholder="ابحث بالاسم أو اللقب" aria-label="بحث"><button>بحث</button></form>
+    <button id="all" class="quiet">الشجرة كاملة</button>
+    <button id="report" class="quiet">إرسال تصحيح</button>
     <button id="logout" class="quiet">خروج</button>
   </header>
-  <ul id="results" aria-live="polite"></ul>
-  <section id="diagram" aria-label="مخطط الأسرة">
-    <div id="parents" class="row"></div>
-    <div id="focus" class="row"></div>
-    <div id="families"></div>
-  </section>
-  <details id="info" open><summary>التفاصيل</summary><div id="details"></div></details>
-  <details><summary>إحصاءات العائلة</summary><dl id="stats"></dl></details>
+  <div id="results" class="row"></div>
+  <section id="treeview"></section>
+  <section id="person" hidden></section>
 </div>
 <dialog id="dialog">
   <form id="report-form">
