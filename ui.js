@@ -50,57 +50,17 @@ function svg(tag, attrs, text) {
 }
 const W = 170, H = 130;
 
-let center = null, lastFocus = "";
 const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
 export function enter(n) { n.classList.remove("enter"); void n.offsetWidth; n.classList.add("enter"); }
 
 export function drawTree(box, tree, open, focus = []) {
-  const small = pref("tree_small") === "1", side = pref("tree_side") === "1";
-  if (focus.join() !== lastFocus) { lastFocus = focus.join(); center = focus[0] ?? center; }
-  const bar = el("div", null, "row");
-  const toggle = (text, key, on) => {
-    const b = el("button", text, "quiet");
-    b.type = "button";
-    b.onclick = () => { pref(key, on ? "0" : "1"); drawTree(box, tree, open, focus); };
-    bar.append(decorate(b));
-  };
-  toggle(small ? "الشجرة الكاملة" : "الوضع المصغر", "tree_small", small);
-  if (small) return drawCompact(box, tree, open, bar);
-  toggle(side ? "عرض رأسي" : "عرض أفقي", "tree_side", side);
+  const side = pref("tree_side") === "1", bar = el("div", null, "row toolbar");
+  const flip = el("button", side ? "عرض رأسي" : "عرض أفقي", "quiet");
+  flip.type = "button";
+  flip.onclick = () => { pref("tree_side", side ? "0" : "1"); drawTree(box, tree, open, focus); };
+  bar.append(decorate(flip));
   drawFull(box, tree, open, focus, side, bar);
 }
-
-function drawCompact(box, tree, open, bar) {
-  const has = (id) => tree.children(id).length > 0 || tree.marriages.some((m) => m.husband_id === id || m.wife_id === id);
-  if (!tree.people.has(center)) center = tree.layout().find((n) => n.depth === 0 && has(n.id))?.id ?? [...tree.people.keys()][0];
-  if (center == null) return box.replaceChildren(bar, el("p", "لا يوجد أفراد بعد."));
-  if (!has(center)) { const p = tree.people.get(center); center = [p.father_id, p.mother_id].find((i) => tree.people.has(i)) ?? center; }
-  const v = tree.view(center), wrap = el("div", null, "compact");
-  const row = (nodes, cls = "row") => { const r = el("div", null, cls); r.append(...nodes); wrap.append(r); };
-  const go = (id, text) => {
-    const b = el("button", text, "quiet");
-    b.type = "button";
-    b.onclick = () => { center = id; drawTree(box, tree, open, lastFocus ? lastFocus.split(",").map(Number) : []); enter(box); };
-    return decorate(b);
-  };
-  const partners = [v.me, ...v.families.map((f) => f.spouse).filter(Boolean)];
-  row(partners.map((p) => card(p, open)), "row couple");
-  for (const f of v.families) if (f.children.length) {
-    wrap.append(el("small", f.spouse ? "الأبناء من " + (p_(v.me, f.spouse)) : "الأبناء"));
-    row(f.children.map((c) => card(c, open)));
-  }
-  const married = v.families.flatMap((f) => f.children).filter((c) => has(c.id));
-  if (married.length) { wrap.append(el("h3", "أسر الأبناء")); row(married.map((c) => go(c.id, c.label))); }
-  for (const p of partners) {
-    const x = tree.view(p.id), parent = x.father || x.mother;
-    const siblings = ["إخوة أشقاء", "إخوة لأب", "إخوة لأم"].flatMap((k) => x.groups[k]).filter((s) => has(s.id));
-    if (!parent && !siblings.length) continue;
-    wrap.append(el("h3", "من جهة " + p.label));
-    row([...(parent ? [go(parent.id, "أسرة الوالدين")] : []), ...siblings.map((s) => go(s.id, "أسرة " + s.label))]);
-  }
-  box.replaceChildren(bar, wrap);
-}
-const p_ = (me, spouse) => (me.gender === "male" ? spouse : me).label;
 
 function drawFull(box, tree, open, focus, side, bar) {
   const nodes = tree.layout(), maxX = Math.max(0, ...nodes.map((n) => n.x)), maxD = Math.max(0, ...nodes.map((n) => n.depth));
@@ -108,7 +68,7 @@ function drawFull(box, tree, open, focus, side, bar) {
   const rowH = H + Math.max(0, ...nodes.map((n) => n.spouses.length)) * 22;
   const C = 220, R = rowH - H + 62;
   const full = { x: -20, y: -20, w: (side ? (maxD + 1) * C : (maxX + 1) * W) + 40, h: (side ? (maxX + 1) * R : (maxD + 1) * rowH) + 40 };
-  const root = svg("svg", { direction: "rtl", "font-family": "Tahoma, sans-serif", "font-size": 14, "text-anchor": "middle" });
+  const root = svg("svg", { class: "tree-canvas", direction: "rtl", "font-family": "Tahoma, sans-serif", "font-size": 16, "text-anchor": "middle" });
   const pos = (n) => side ? { x: (maxD - n.depth) * C + C / 2, y: n.x * R }
     : { x: (maxX - n.x) * W + W / 2, y: n.depth * rowH };
   for (const n of nodes) for (const k of n.kids) {
@@ -141,19 +101,21 @@ function drawFull(box, tree, open, focus, side, bar) {
   let view = { ...full };
   const apply = () => root.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
   const zoom = (f) => {
-    f = Math.min(Math.max(f, 250 / view.w), Math.max(1, full.w * 2 / view.w));
+    f = Math.min(Math.max(f, 120 / view.w), Math.max(1, full.w * 2 / view.w));
     view = { x: view.x + view.w * (1 - f) / 2, y: view.y + view.h * (1 - f) / 2, w: view.w * f, h: view.h * f };
     apply();
   };
   const start = () => {
-    const r = box.getBoundingClientRect(), w = Math.min(full.w, Math.max(r.width, 360));
-    view = { x: full.x + (side ? full.w - w : (full.w - w) / 2), y: full.y, w, h: w * (r.height || 500) / (r.width || 360) };
+    const r = root.getBoundingClientRect(), w = r.width || 360; // مقياس 1:1 عند الفتح
+    view = { x: full.x + (side || full.w > w ? full.w - w : (full.w - w) / 2), y: full.y, w, h: r.height || 500 };
     // التمركز على الأشخاص المطلوبين
-    const hits = nodes.filter((n) => focus.includes(n.id)), list = hits.length ? hits : nodes.filter((n) => n.spouses.some((s) => focus.includes(s.id)));
+    const hits = nodes.filter((n) => focus.includes(n.id)), found = hits.length ? hits : nodes.filter((n) => n.spouses.some((s) => focus.includes(s.id)));
+    const top = nodes.filter((n) => n.depth === 0).sort((a, b) => b.kids.length - a.kids.length)[0];
+    const list = found.length ? found : top ? [top] : [];
     if (list.length) {
       const c = list.map(pos);
       view.x = c.reduce((t, q) => t + q.x, 0) / c.length - view.w / 2;
-      view.y = c[0].y - view.h / 3;
+      view.y = found.length || side ? c[0].y - view.h / 3 : full.y;
     }
     apply();
   };

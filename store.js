@@ -116,8 +116,7 @@ export function publicCopy(d) {
   const strip = (row, keys) => Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k)));
   return {
     persons: d.persons.map((p) => strip(p, hidden.has(p.person_id) ? ["birth_date", "birth_display", "birth_sort_year", "birth_precision", "notes", "source_note"] : [])),
-    marriages: d.marriages.map((m) => hidden.has(m.husband_id) || hidden.has(m.wife_id)
-      ? strip(m, ["start_date", "end_date", "marriage_display", "marriage_sort_year", "end_display", "end_sort_year", "source_note"]) : m),
+    marriages: d.marriages.map((m) => strip(m, ["source_note"])),
     sponsorships_kafala: d.sponsorships_kafala.map((k) => hidden.has(k.child_id) || hidden.has(k.guardian_id) ? strip(k, ["notes", "source_note"]) : k),
   };
 }

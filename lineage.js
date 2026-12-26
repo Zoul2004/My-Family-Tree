@@ -8,9 +8,12 @@ export function showDate(iso, precision, old) {
 export const norm = (t) => t.replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
   .split(/\s+/).filter((w) => w && w !== "بن" && w !== "بنت").join(" ");
 
-export const marriageText = (m) => m.status === "current"
-  ? "زواج قائم" + (m.start ? ` من ${m.start}` : "")
-  : `من ${m.start || "تاريخ غير معروف"} إلى ${m.end || "تاريخ غير معروف"} · السبب: ${m.status === "divorced" ? "طلاق" : "وفاة"}`;
+export const marriageText = (m) => {
+  const from = m.start ? ` من ${m.start}` : "";
+  if (m.status === "current") return "زواج قائم" + from;
+  const span = from ? `زواج${from}${m.end ? ` إلى ${m.end}` : ""}` : m.end ? `انتهى الزواج في ${m.end}` : "زواج منتهٍ";
+  return `${span} · السبب: ${m.status === "divorced" ? "طلاق" : "وفاة"}`;
+};
 
 export class Tree {
   constructor([people, marriages, kafala], visitor) {

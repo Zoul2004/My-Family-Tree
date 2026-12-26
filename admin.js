@@ -372,7 +372,7 @@ async function reviewPerson(id) {
   const v = new Tree(rows(data), false).view(id), list = el("dl", null, "panel");
   for (const [t, x] of [["الأب", v.father?.name], ["الأم", v.mother?.name], ["الميلاد", v.birth], ["الوفاة", v.death], ["ملاحظات", v.notes]])
     if (x) list.append(el("dt", t), el("dd", x));
-  const nodes = [button("رجوع للشجرة", treeView, true), button("تعديل هذا الشخص", () => editPerson(id)), el("h2", v.title), el("p", v.lineages[0] ? `(${v.lineages[0]})` : "", "lineage"), el("small", v.lineages.slice(1).map((l) => `(${l})`).join(" ")), list];
+  const nodes = [button("رجوع للشجرة", treeView, true), button("تعديل هذا الشخص", () => editPerson(id)), el("h2", v.title), ...v.lineages.map((l, i) => el(i ? "small" : "p", `(${l}) `, i ? "" : "lineage")), list];
   list.append(el("dt", "الاسم الكامل"), el("dd", v.full));
   for (const f of v.families) {
     for (const m of f.marriages) list.append(el("dt", f.spouse?.name || "زواج"), el("dd", marriageText(m)));

@@ -38,11 +38,10 @@ function person(v) {
   const back = decorate(el("button", "رجوع للشجرة", "quiet"));
   back.onclick = () => { location.hash = ""; };
   const row = (list, cls) => { const r = el("div", null, "row"); r.append(...list.map((p) => card(p, open, cls))); return r; };
-  const out = [back, el("h2", v.title), el("p", v.lineages[0] ? `(${v.lineages[0]})` : "", "lineage"), el("small", v.lineages.slice(1).map((l) => `(${l})`).join(" ")), el("p", v.alive ? "على قيد الحياة" : "متوفى (رحمه الله)")];
+  const out = [back, el("h2", v.title), ...v.lineages.map((l, i) => el(i ? "small" : "p", `(${l}) `, i ? "" : "lineage")), el("p", v.alive ? "على قيد الحياة" : "متوفى (رحمه الله)")];
   const section = (title, ...nodes) => out.push(el("h3", title), ...nodes);
   const parents = [v.father, v.mother].filter(Boolean);
   if (parents.length) section("الوالدان", row(parents));
-  out.push(row([v.me], "current"));
   const list = el("dl");
   for (const [t, x] of [["الاسم الكامل", v.full], ["الأب", v.father?.name], ["الأم", v.mother?.name], ["الميلاد", v.birth], ["الوفاة", v.death], ["ملاحظات", v.notes]])
     if (x) list.append(el("dt", t), el("dd", x));
@@ -50,7 +49,7 @@ function person(v) {
   const families = el("div", null, "families");
   for (const f of v.families) {
     const box = el("div", null, "family");
-    box.append(f.spouse ? card(f.spouse, open) : el("span", "الطرف الآخر غير مسجل"));
+    if (f.spouse) box.append(card(f.spouse, open));
     for (const m of f.marriages) box.append(el("small", marriageText(m)));
     if (f.children.length) {
       const go = decorate(el("button", "الأبناء في الشجرة", "quiet"));
