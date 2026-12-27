@@ -76,6 +76,10 @@ function drawFull(box, tree, open, focus, side, bar) {
     const d = side ? `M${a.x - 77} ${a.y + 20}H${a.x - C / 2}V${b.y + 20}H${b.x + 77}` : `M${a.x} ${a.y + height(n)}V${mid}H${b.x}V${b.y}`;
     root.append(svg("path", { d, fill: "none", stroke: "#7d8b86", "stroke-width": 2 }));
   }
+  const defs = svg("defs", {}), hatch = svg("pattern", { id: "ended", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+  hatch.append(svg("rect", { width: 3, height: 7, fill: "#4b5563", "fill-opacity": 0.28 }));
+  defs.append(hatch);
+  root.prepend(defs);
   let moved = false;
   for (const n of nodes) {
     const { x, y } = pos(n);
@@ -87,11 +91,8 @@ function drawFull(box, tree, open, focus, side, bar) {
         svg("text", { x, y: top + h / 2 + 5, fill: "#17243d", "font-weight": i ? 400 : 700 }, p.label.length > 17 ? p.label.slice(0, 16) + "…" : p.label),
         svg("title", {}, p.name));
       if (i) for (const dx of [62, 68]) g.append(svg("circle", { cx: x + dx, cy: top + 11, r: 4.5, fill: "none", stroke: "#17243d" }));
-      if (i && p.status !== "current") {
-        const color = p.status === "divorced" ? "#b3261e" : "#4b5563";
-        g.append(svg("rect", { x: x - 75, y: top + 3, width: 34, height: 16, rx: 8, fill: color }),
-          svg("text", { x: x - 58, y: top + 15, fill: "#fff", "font-size": 10 }, p.status === "divorced" ? "طلاق" : "وفاة"));
-      }
+      if (i && p.status !== "current") g.querySelector("text").before(
+        svg("rect", { x: x - 77, y: top, width: 154, height: h, rx: p.gender === "female" ? 14 : 3, fill: "url(#ended)" }));
       if (focus.includes(p.id)) g.append(svg("rect", { x: x - 80, y: top - 3, width: 160, height: h + 6, rx: 8, fill: "none", stroke: "#e08a00", "stroke-width": 3, class: "pulse" }));
       g.addEventListener("click", () => moved || open(p.id));
       root.append(g);
@@ -159,6 +160,6 @@ function drawFull(box, tree, open, focus, side, bar) {
   for (const [t, f] of [["تكبير", () => zoom(0.8)], ["تصغير", () => zoom(1.25)], ["الشجرة كلها", () => { view = { ...full }; apply(); }], ["حفظ صورة", save]]) {
     const b = el("button", t, "quiet"); b.type = "button"; b.onclick = f; bar.append(decorate(b));
   }
-  box.replaceChildren(bar, root, el("small", "أخضر أو وردي: على قيد الحياة. رمادي بإطار متقطع: متوفى. الحلقتان: زوج أو زوجة. شارة حمراء: طلاق، رمادية: انتهى بالوفاة."));
+  box.replaceChildren(bar, root, el("small", "أخضر أو وردي: على قيد الحياة. رمادي بإطار متقطع: متوفى. الحلقتان: زوج أو زوجة. التظليل المخطط: زواج منتهٍ."));
   start();
 }
