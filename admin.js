@@ -1,4 +1,4 @@
-import { Tree, norm, marriageText } from "./lineage.js";
+import { Tree, norm, marriageText, showDate } from "./lineage.js";
 import { sync, importCsv, CSV_HEAD, seal, unseal, toB64, fromB64, emptyData, upsert, validate, merge, publicCopy, rows, TABLES, remoteInbox } from "./store.js";
 import { card, drawTree, decorate, skeleton, toast, enter } from "./ui.js";
 const $ = (s) => document.querySelector(s);
@@ -95,17 +95,12 @@ async function api(path, method = "GET", body) {
   }
   if (b === "children") {
     const parent = data.persons.find((p) => p.person_id === body.parent_id);
-    if (!parent || !body.names) throw new Error("اختر الأب أو الأم واكتب الأسماء");
+    if (!parent) throw new Error("اختر الأب أو الأم");
     const male = parent.gender === "male";
-    const lines = body.names.split("\n").map((l) => l.trim()).filter(Boolean);
-    for (const line of lines) {
-      const [name, g] = line.split(/[,،]/).map((x) => x.trim());
-      if (!["ذكر", "أنثى", "انثى"].includes(g)) throw new Error("اكتب كل سطر هكذا: الاسم، ذكر أو أنثى");
-      upsert(next, "persons", { first_name: name, gender: g === "ذكر" ? "male" : "female",
-        father_id: male ? parent.person_id : body.other_id || null, mother_id: male ? body.other_id || null : parent.person_id });
-    }
+    for (const child of body.children) upsert(next, "persons", { ...child,
+      father_id: male ? parent.person_id : body.other_id || null, mother_id: male ? body.other_id || null : parent.person_id });
     await commit(next, "children");
-    return { n: lines.length };
+    return { n: body.children.length };
   }
   const [table, pk] = TABLES[b], id = c ? Number(c) : null;
   if (method === "GET") {
@@ -332,14 +327,57 @@ function importView() {
   show(el("p", "املأ القالب في Excel واحفظه بصيغة CSV UTF-8. احذف صفوف المثال. التاريخ 1950-03-15، و #12 يشير لشخص موجود."), template, file);
 }
 
+// صف لكل ابن: الاسم، الجنس، الحالة، تاريخ الميلاد والوفاة (اختياريان)
+function childRow(number) {
+  const box = el("fieldset", null, "child"), grid = el("div", null, "fields");
+  const field = (label, input) => { const w = el("label", label); w.append(input); grid.append(w); return w; };
+  const select = (options) => { const s = el("select"); options.forEach(([v, t]) => s.add(new Option(t, v))); return s; };
+  const dateField = (label) => {
+    const input = el("input"), preview = el("small");
+    input.type = "date";
+    input.max = today();
+    input.oninput = () => { preview.textContent = showDate(input.value) || ""; };
+    const wrap = field(label, input);
+    wrap.append(preview);
+    return { input, wrap };
+  };
+  const name = el("input");
+  name.required = true;
+  name.maxLength = 80;
+  field("الاسم", name);
+  const gender = select(GENDER), alive = select([["true", "على قيد الحياة"], ["false", "متوفى"]]);
+  field("الجنس", gender);
+  field("الحالة", alive);
+  const born = dateField("تاريخ الميلاد (اختياري)"), died = dateField("تاريخ الوفاة (اختياري)");
+  died.wrap.hidden = true;
+  alive.onchange = () => { died.wrap.hidden = alive.value === "true"; };
+  box.append(el("legend", "ابن/ابنة " + number), grid);
+  box.value = () => ({ first_name: name.value.trim(), gender: gender.value, is_alive: alive.value === "true",
+    birth_date: born.input.value || null, death_date: alive.value === "false" ? died.input.value || null : null });
+  return box;
+}
+
 function childrenForm(parentId) {
-  const fields = [...(parentId ? [] : [["parent_id", "الأب أو الأم", "any"]]), ["other_id", "الطرف الآخر (اختياري)", "any"],
-    ["names", "الأبناء: سطر لكل ابن (الاسم، ذكر/أنثى)", "textarea"]];
-  return form("إضافة أبناء", fields, {}, async (b) => {
-    await api("/admin/children", "POST", { parent_id: parentId, ...b });
+  const fields = [...(parentId ? [] : [["parent_id", "الأب أو الأم", "any"]]), ["other_id", "الطرف الآخر (اختياري)", "any"]];
+  const list = el("div");
+  let count = 0;
+  const addRow = () => {
+    const row = childRow(++count);
+    const remove = button("حذف الصف", () => { if (list.children.length > 1) row.remove(); else say("أضف ابناً واحداً على الأقل"); }, true);
+    row.append(remove);
+    list.append(row);
+  };
+  const f = form("إضافة أبناء", fields, {}, async (b) => {
+    const children = [...list.children].map((row) => row.value());
+    if (children.some((c) => !c.first_name)) throw new Error("أدخل اسم كل ابن");
+    await api("/admin/children", "POST", { parent_id: parentId, ...b, children });
     await loadPeople();
     await (parentId ? editPerson(parentId) : eventsView());
   });
+  addRow();
+  f.insertBefore(list, f.lastChild);
+  f.insertBefore(button("إضافة صف آخر", addRow, true), f.lastChild);
+  return f;
 }
 
 async function eventsView() {
@@ -459,9 +497,9 @@ async function ownerView() {
       await api("/admin/merge", "POST", b);
       await ownerView();
     }),
-    form("تغيير الرمز أو كلمة المرور (12+)", [["current_password", "كلمة مرور الإدارة الحالية", "password"], ["current_passcode", "رمز العائلة الحالي", "password"], ["passcode", "رمز العائلة الجديد", "password"], ["password", "كلمة مرور الإدارة الجديدة", "password"]], {},
+    form("تغيير الرمز أو كلمة المرور (8+)", [["current_password", "كلمة مرور الإدارة الحالية", "password"], ["current_passcode", "رمز العائلة الحالي", "password"], ["passcode", "رمز العائلة الجديد", "password"], ["password", "كلمة مرور الإدارة الجديدة", "password"]], {},
       async (b) => {
-        if ([b.passcode, b.password].some((v) => v && v.length < 12)) throw new Error("12 خانة على الأقل");
+        if ([b.passcode, b.password].some((v) => v && v.length < 8)) throw new Error("8 خانات على الأقل");
         await api("/admin/passcode", "POST", b);
       }),
   );
@@ -507,7 +545,7 @@ async function signIn(f) {
     data = await unseal(current.file.admin, f.password);
     password = f.password;
   } else {
-    if (!f.passcode || f.passcode.length < 12) throw new Error("أدخل رمز العائلة للإعداد الأول");
+    if (!f.passcode || f.passcode.length < 8) throw new Error("أدخل رمز العائلة للإعداد الأول");
     await commit(emptyData(f.passcode), "setup", f.password);
   }
   localStorage.setItem(SAVED, JSON.stringify(await seal(gh, password)));
