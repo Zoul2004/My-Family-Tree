@@ -41,9 +41,14 @@ export async function remoteInbox(url, body) {
 }
 export const rows = (d) => [d.persons, d.marriages, d.sponsorships_kafala];
 
+export const autoVisibility = (gender, alive) => (alive && gender === "female" ? "minimal" : "full");
 export function upsert(d, name, body, id) {
   const [table, pk] = TABLES[name];
   const clean = Object.fromEntries(Object.entries(body).map(([k, v]) => [k, typeof v === "boolean" ? Number(v) : v]));
+  if (table === "persons" && id == null && !clean.public_visibility)
+    clean.public_visibility = autoVisibility(clean.gender, clean.is_alive !== 0);
+  if (table === "persons" && id != null && clean.is_alive === 0 && d.persons.find((r) => r.person_id === id)?.is_alive)
+    clean.public_visibility = "full"; // عند تسجيل الوفاة
   if (id == null) d[table].push({ ...DEFAULTS[table], ...clean, [pk]: (id = ++d.seq) });
   else {
     const row = d[table].find((r) => r[pk] === id);

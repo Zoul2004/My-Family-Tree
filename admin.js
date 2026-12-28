@@ -1,5 +1,5 @@
 import { Tree, norm, marriageText, showDate } from "./lineage.js";
-import { sync, importCsv, CSV_HEAD, seal, unseal, toB64, fromB64, emptyData, upsert, validate, merge, publicCopy, rows, TABLES, remoteInbox } from "./store.js";
+import { sync, importCsv, CSV_HEAD, seal, unseal, toB64, fromB64, emptyData, upsert, validate, merge, publicCopy, rows, TABLES, remoteInbox, autoVisibility } from "./store.js";
 import { card, drawTree, decorate, skeleton, toast, enter } from "./ui.js";
 const $ = (s) => document.querySelector(s);
 const role = "owner";
@@ -207,7 +207,10 @@ function form(title, fields, values, submit) {
     when("spouse_external", (v) => v === "true", "spouse_lineage");
     when("status", (v) => v !== "current", "end_date");
   };
-  grid.onchange = toggle;
+  const auto = () => { if (inputs.public_visibility && inputs.gender) inputs.public_visibility.value =
+    autoVisibility(inputs.gender.value, inputs.is_alive?.value !== "false"); };
+  grid.onchange = (e) => { if (["gender", "is_alive"].includes(e.target.name)) auto(); toggle(); };
+  if (!values.saved) auto();
   toggle();
   f.append(el("h2", title), grid, decorate(el("button", "حفظ")));
   f.onsubmit = (e) => {
@@ -327,57 +330,69 @@ function importView() {
   show(el("p", "املأ القالب في Excel واحفظه بصيغة CSV UTF-8. احذف صفوف المثال. التاريخ 1950-03-15، و #12 يشير لشخص موجود."), template, file);
 }
 
-// صف لكل ابن: الاسم، الجنس، الحالة، تاريخ الميلاد والوفاة (اختياريان)
-function childRow(number) {
-  const box = el("fieldset", null, "child"), grid = el("div", null, "fields");
-  const field = (label, input) => { const w = el("label", label); w.append(input); grid.append(w); return w; };
-  const select = (options) => { const s = el("select"); options.forEach(([v, t]) => s.add(new Option(t, v))); return s; };
-  const dateField = (label) => {
-    const input = el("input"), preview = el("small");
-    input.type = "date";
-    input.max = today();
-    input.oninput = () => { preview.textContent = showDate(input.value) || ""; };
-    const wrap = field(label, input);
-    wrap.append(preview);
-    return { input, wrap };
-  };
-  const name = el("input");
-  name.required = true;
-  name.maxLength = 80;
-  field("الاسم", name);
-  const gender = select(GENDER), alive = select([["true", "على قيد الحياة"], ["false", "متوفى"]]);
-  field("الجنس", gender);
-  field("الحالة", alive);
-  const born = dateField("تاريخ الميلاد (اختياري)"), died = dateField("تاريخ الوفاة (اختياري)");
-  died.wrap.hidden = true;
-  alive.onchange = () => { died.wrap.hidden = alive.value === "true"; };
-  box.append(el("legend", "ابن/ابنة " + number), grid);
-  box.value = () => ({ first_name: name.value.trim(), gender: gender.value, is_alive: alive.value === "true",
-    birth_date: born.input.value || null, death_date: alive.value === "false" ? died.input.value || null : null });
-  return box;
-}
-
+const CHILD = PERSON.filter(([n]) => !["father_id", "mother_id"].includes(n));
 function childrenForm(parentId) {
-  const fields = [...(parentId ? [] : [["parent_id", "الأب أو الأم", "any"]]), ["other_id", "الطرف الآخر (اختياري)", "any"]];
-  const list = el("div");
-  let count = 0;
-  const addRow = () => {
-    const row = childRow(++count);
-    const remove = button("حذف الصف", () => { if (list.children.length > 1) row.remove(); else say("أضف ابناً واحداً على الأقل"); }, true);
-    row.append(remove);
-    list.append(row);
+  const picker = form("إضافة أبناء", [...(parentId ? [] : [["parent_id", "الأب أو الأم", "any"]]), ["other_id", "الطرف الآخر (اختياري)", "any"]], {}, async () => {});
+  picker.lastChild.remove();
+  picker.onsubmit = (e) => e.preventDefault();
+  const list = [], area = el("div", null, "sheet");
+  const entry = form("بيانات الابن/الابنة", CHILD, {}, async () => {});
+  entry.lastChild.textContent = "إضافة إلى الجدول";
+  decorate(entry.lastChild);
+
+  const draw = () => {
+    if (!list.length) return area.replaceChildren();
+    const table = el("table"), head = table.insertRow();
+    CHILD.forEach(([, label]) => head.append(el("th", label)));
+    head.append(el("th", ""));
+    list.forEach((child, i) => {
+      const tr = table.insertRow();
+      for (const [name, label, type] of CHILD) {
+        let input;
+        if (Array.isArray(type)) { input = el("select"); type.forEach(([v, t]) => input.add(new Option(t, v))); }
+        else { input = el("input"); input.type = type || "text"; }
+        input.value = child[name] ?? "";
+        input.setAttribute("aria-label", `${label} ${i + 1}`);
+        input.disabled = (name.startsWith("death_") && child.is_alive !== "false") || (name === "manual_lineage_name" && child.is_external_ref !== "true");
+        input.onchange = () => {
+          child[name] = input.value;
+          if (name === "gender" || name === "is_alive") child.public_visibility = autoVisibility(child.gender, child.is_alive !== "false");
+          if (["gender", "is_alive", "is_external_ref"].includes(name)) draw();
+        };
+        tr.insertCell().append(input);
+      }
+      tr.insertCell().append(button("حذف", () => { list.splice(i, 1); draw(); }, true));
+    });
+    area.replaceChildren(el("h3", `الأبناء في الجدول: ${list.length}`), table, button("حفظ الكل", saveAll));
   };
-  const f = form("إضافة أبناء", fields, {}, async (b) => {
-    const children = [...list.children].map((row) => row.value());
-    if (children.some((c) => !c.first_name)) throw new Error("أدخل اسم كل ابن");
-    await api("/admin/children", "POST", { parent_id: parentId, ...b, children });
+  const saveAll = async () => {
+    const value = (name) => picker.querySelector(`[name=${name}]`)?.value;
+    const children = list.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) =>
+      [k, v === "" ? null : v === "true" ? true : v === "false" ? false : v])));
+    for (const c of children) {
+      if (!c.first_name) throw new Error("أدخل اسم كل ابن");
+      if (c.is_alive) c.death_date = null;
+      if (!c.is_external_ref) c.manual_lineage_name = null;
+    }
+    const parent = parentId || Number(value("parent_id"));
+    if (!parent) throw new Error("اختر الأب أو الأم");
+    await api("/admin/children", "POST", { parent_id: parent, other_id: Number(value("other_id")) || null, children });
+    say("تم الحفظ");
     await loadPeople();
     await (parentId ? editPerson(parentId) : eventsView());
-  });
-  addRow();
-  f.insertBefore(list, f.lastChild);
-  f.insertBefore(button("إضافة صف آخر", addRow, true), f.lastChild);
-  return f;
+  };
+  entry.onsubmit = (e) => {
+    e.preventDefault();
+    const row = Object.fromEntries(CHILD.map(([n]) => [n, entry.querySelector(`[name=${n}]`).value.trim()]));
+    if (!row.first_name) return say("أدخل الاسم");
+    list.push(row);
+    entry.reset();
+    entry.querySelector("[name=gender]").dispatchEvent(new Event("change", { bubbles: true }));
+    draw();
+  };
+  const wrap = el("div");
+  wrap.append(picker, entry, area);
+  return wrap;
 }
 
 async function eventsView() {
@@ -429,7 +444,7 @@ async function reviewPerson(id) {
     if (f.children.length) nodes.push(button(`الأبناء في الشجرة: ${f.spouse?.first || f.spouse?.label || ""}`, () => { focus = f.children.map((c) => c.id); treeView(); focus = [id]; }, true));
   }
   const groups = { "الوالدان": [v.father, v.mother].filter(Boolean), "الأزواج": v.families.map((f) => f.spouse).filter(Boolean),
-    "الأبناء": v.families.flatMap((f) => f.children), ...v.groups };
+    ...Object.fromEntries(v.families.map((f) => [f.spouse ? `الأبناء من ${f.spouse.label}` : "الأبناء", f.children])), ...v.groups };
   for (const [t, people_] of Object.entries(groups)) if (people_.length) {
     const row = el("div", null, "row");
     row.append(...people_.map((p) => card(p, (n) => reviewPerson(n))));
@@ -492,6 +507,13 @@ async function ownerView() {
     form("صندوق البلاغات المباشر", [["url", "رابط Web app"], ["key", "مفتاح الصندوق ADMIN_KEY", "password"]], { url: data.inbox_url }, async (b) => {
       await api("/admin/inbox-settings", "POST", { url: data.inbox_url, key: data.inbox_key, ...b });
     }),
+    button("جعل ظهور كل الإناث الأحياء «محدود»", async () => {
+      if (!confirm("تطبيق على كل الإناث الأحياء المسجلات؟")) return;
+      const next = structuredClone(data);
+      next.persons.forEach((p) => { if (p.gender === "female" && p.is_alive) p.public_visibility = "minimal"; });
+      await commit(next, "visibility");
+      say("تم التطبيق");
+    }, true),
     form("دمج سجلين مكررين", [["keep_id", "السجل الباقي", "any"], ["remove_id", "السجل المحذوف", "any"]], {}, async (b) => {
       if (!confirm("تأكيد الدمج؟")) throw new Error("أُلغي الدمج");
       await api("/admin/merge", "POST", b);

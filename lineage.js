@@ -114,8 +114,18 @@ export class Tree {
     const place = (id, depth) => {
       seen.add(id);
       const node = { id, depth, spouses: this.list(spouses(id)).map((s) => ({ ...s, status: status(id, s.id) })), kids: [] };
-      for (const c of this.list(all.filter((p) => parent(p) === id).map((p) => p.person_id)))
-        if (!seen.has(c.id)) node.kids.push(place(c.id, depth + 1));
+      // ترتيب الأبناء حسب الطرف الآخر، مع مسافة بين كل مجموعة
+      const group = (c) => node.spouses.findIndex((s) => s.id === [get(c.id).father_id, get(c.id).mother_id].find((i) => i !== id));
+      let last = null;
+      for (const c of this.list(all.filter((p) => parent(p) === id).map((p) => p.person_id)).sort((a, b) => group(a) - group(b))) {
+        if (seen.has(c.id)) continue;
+        const g = group(c);
+        if (last !== null && g !== last) x += 0.3;
+        last = g;
+        const kid = place(c.id, depth + 1);
+        kid.group = g;
+        node.kids.push(kid);
+      }
       node.x = node.kids.length ? (node.kids[0].x + node.kids.at(-1).x) / 2 : x++;
       nodes.push(node);
       return node;

@@ -56,7 +56,7 @@ function person(v) {
     if (f.children.length) {
       const go = decorate(el("button", "الأبناء في الشجرة", "quiet"));
       go.onclick = () => { focus = f.children.map((c) => c.id); current = null; history.pushState(null, "", location.pathname); showTree(); };
-      box.append(go, row(f.children));
+      box.append(el("small", f.spouse ? `الأبناء من ${f.spouse.label}` : "الأبناء"), go, row(f.children));
     }
     families.append(box);
   }

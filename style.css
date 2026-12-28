@@ -111,3 +111,11 @@ button.person{justify-content:flex-start}
 
 .child{border:1px solid var(--line);border-radius:12px;margin:.8rem 0;padding:.6rem .9rem;min-width:0}
 .child legend{font-weight:700;padding-inline:.4rem}
+
+.sheet{overflow-x:auto;margin-block:1rem}
+.sheet table{border-collapse:collapse;background:var(--card)}
+.sheet th,.sheet td{border:1px solid var(--line);padding:0;white-space:nowrap}
+.sheet th{padding:.4rem .6rem;font-size:.85rem}
+.sheet input,.sheet select{border:0;border-radius:0;min-width:8.5rem;width:100%}
+.sheet :disabled{opacity:.35}
+.family{border:1px solid var(--line);border-radius:14px}

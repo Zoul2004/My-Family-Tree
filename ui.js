@@ -48,7 +48,7 @@ function svg(tag, attrs, text) {
   if (text != null) n.textContent = text;
   return n;
 }
-const W = 170, H = 130;
+const W = 184, H = 130;
 
 const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
 export function enter(n) { n.classList.remove("enter"); void n.offsetWidth; n.classList.add("enter"); }
@@ -74,7 +74,11 @@ function drawFull(box, tree, open, focus, side, bar) {
   for (const n of nodes) for (const k of n.kids) {
     const a = pos(n), b = pos(k), mid = b.y - 20;
     const d = side ? `M${a.x - 77} ${a.y + 20}H${a.x - C / 2}V${b.y + 20}H${b.x + 77}` : `M${a.x} ${a.y + height(n)}V${mid}H${b.x}V${b.y}`;
-    root.append(svg("path", { d, fill: "none", stroke: "#7d8b86", "stroke-width": 2 }));
+    const g = k.group, many = n.spouses.length > 1 && g >= 0;
+    const wifeY = a.y + 40 + g * 22 + 11, dir = g % 2 ? -1 : 1, lane = a.x + dir * (83 + Math.floor(g / 2) * 5);
+    const branch = !many ? d : side ? `M${a.x - 77} ${wifeY}H${a.x - 90 - g * 12}V${b.y + 20}H${b.x + 77}`
+      : `M${a.x + dir * 77} ${wifeY}H${lane}V${b.y - 14 - g * 10}H${b.x}V${b.y}`;
+    root.append(svg("path", { d: branch, fill: "none", stroke: "#7d8b86", "stroke-width": 2 }));
   }
   const defs = svg("defs", {}), hatch = svg("pattern", { id: "ended", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
   hatch.append(svg("rect", { width: 3, height: 7, fill: "#4b5563", "fill-opacity": 0.28 }));
