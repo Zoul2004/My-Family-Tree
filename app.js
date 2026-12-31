@@ -1,7 +1,7 @@
 import { Tree, marriageText } from "./lineage.js";
 import { unseal, rows, toB64, remoteInbox } from "./store.js";
 import { $, el, card, drawTree, decorate, skeleton, enter } from "./ui.js";
-const KEY = "family_passcode"; // يبقى حتى الخروج أو إغلاق التبويب
+const KEY = "family_passcode"; // يبقى حتى الضغط على خروج
 let inboxUrl = null, tree = null, current = null, focus = [];
 document.querySelectorAll("button").forEach(decorate);
 
@@ -14,7 +14,7 @@ async function load(passcode) {
   const pub = await unseal((await res.json()).public, passcode);
   inboxUrl = pub.inbox_url;
   tree = new Tree(rows(pub), true);
-  sessionStorage.setItem(KEY, passcode);
+  localStorage.setItem(KEY, passcode);
   $("#login").hidden = true;
   $("#app").hidden = false;
   route();
@@ -70,7 +70,7 @@ window.addEventListener("hashchange", route);
 $("#login-form").onsubmit = async (e) => {
   e.preventDefault();
   try { await load(new FormData(e.target).get("passcode")); e.target.reset(); }
-  catch (err) { ask(); e.target.querySelector(".msg").textContent = err.message; }
+  catch (err) { ask(err); e.target.querySelector(".msg").textContent = err.message; }
 };
 $("#search").onsubmit = (e) => {
   e.preventDefault();
@@ -78,7 +78,7 @@ $("#search").onsubmit = (e) => {
   $("#results").replaceChildren(...(found.length ? found.map((p) => card({ ...p, label: p.name }, open)) : [el("span", "لا نتائج")]));
 };
 $("#all").onclick = () => { if (location.hash) location.hash = ""; else route(); };
-$("#logout").onclick = () => { sessionStorage.removeItem(KEY); location.href = location.pathname; };
+$("#logout").onclick = () => { localStorage.removeItem(KEY); location.href = location.pathname; };
 $("#report").onclick = () => { $("#about").textContent = current ? "بخصوص: " + tree.title(current) : ""; $("#dialog").showModal(); };
 $("#close").onclick = () => $("#dialog").close();
 $("#report-form").onsubmit = async (e) => {
@@ -103,6 +103,6 @@ $("#report-form").onsubmit = async (e) => {
   share.rel = "noopener noreferrer";
   e.target.querySelector(".msg").replaceChildren("أرسل هذا الرمز لمسؤول الشجرة:", box, share);
 };
-const saved = sessionStorage.getItem(KEY);
-const ask = () => { sessionStorage.removeItem(KEY); $("#app").hidden = true; $("#login").hidden = false; };
+const saved = localStorage.getItem(KEY);
+const ask = (err) => { if (err?.message?.includes("غير صحيحة")) localStorage.removeItem(KEY); $("#app").hidden = true; $("#login").hidden = false; };
 if (saved) load(saved).catch(ask); else ask();

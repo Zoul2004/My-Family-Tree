@@ -119,3 +119,33 @@ button.person{justify-content:flex-start}
 .sheet input,.sheet select{border:0;border-radius:0;min-width:8.5rem;width:100%}
 .sheet :disabled{opacity:.35}
 .family{border:1px solid var(--line);border-radius:14px}
+
+/* تصميم مبسط 60-30-10: خلفية محايدة، أسطح خضراء هادئة، وأخضر الغابة للتمييز */
+:root{--bg:#f7f8f5;--card:#fff;--soft:#e9efe7;--ink:#1c261c;--mute:#5d685d;--palm:#1f7a1f;--line:#d5ddd3}
+@media (prefers-color-scheme:dark){:root{--bg:#101510;--card:#171e17;--soft:#1f2a1f;--ink:#e7ede6;--mute:#a5b0a4;--palm:#6cc46c;--line:#2f3b2f}}
+h1,h2,h3{font-family:inherit;font-weight:700}
+button,button:hover{border-radius:10px;box-shadow:none;transform:none;border-width:1px}
+button.quiet{background:var(--card);color:var(--ink);border-color:var(--line)}
+button.quiet:hover,.menu>summary:hover{border-color:var(--palm);filter:none}
+input,select,textarea{border-radius:10px}
+header,nav{background:var(--soft);box-shadow:none;border-radius:14px}
+nav button.quiet{background:transparent;border-color:transparent}
+nav button[aria-current]{background:var(--palm);color:var(--bg)}
+.panel,details,.family{border:1px solid var(--line);border-radius:14px;box-shadow:none}
+.top{justify-content:space-between;flex-wrap:nowrap}
+header.top h1{width:auto;margin:0 0 0 auto;text-align:start;font-size:1.25rem}
+header.top>button{flex:none}
+.actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-block:.8rem}
+details.menu{position:relative;background:none;border:0;padding:0;margin:0}
+.menu>summary,.curtain>summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+.menu>summary{display:flex;align-items:center;gap:.2rem;min-height:2.6rem;padding:0 1.2rem;border:1px solid var(--palm);border-radius:10px;background:var(--palm);color:var(--bg);font-weight:600}
+.menu>summary::after{content:"▾";margin-inline-start:.4rem}
+.menu>div{position:absolute;top:calc(100% + .3rem);inset-inline-start:0;z-index:15;display:grid;gap:.2rem;min-width:12rem;padding:.4rem;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0002}
+.menu>div button.quiet{border-color:transparent;justify-content:flex-start}
+.curtain>summary{display:flex;align-items:center;gap:.4rem;padding-block:.4rem}
+.curtain>summary::after{content:"▾";margin-inline-start:auto;color:var(--palm)}
+.curtain[open]>summary::after{content:"▴"}
+.curtain .panel{border:0;padding-inline:0}
+.curtain .panel>h2{display:none}
+.menu>div button.quiet{white-space:nowrap}

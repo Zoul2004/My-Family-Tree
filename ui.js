@@ -90,7 +90,7 @@ function drawFull(box, tree, open, focus, side, bar) {
     [tree.brief(n.id), ...n.spouses].forEach((p, i) => {
       const g = svg("g", { cursor: "pointer" }), top = i ? y + 40 + (i - 1) * 22 : y, h = i ? 22 : 40;
       g.append(svg("rect", { x: x - 77, y: top, width: 154, height: h, rx: p.gender === "female" ? 14 : 3,
-        fill: p.is_alive ? (p.gender === "female" ? "#f8dcea" : "#d5efe6") : "#c9ced3", stroke: p.is_alive ? "#1f6b57" : "#59616b",
+        fill: p.is_alive ? (p.gender === "female" ? "#f5e9ee" : "#e2efe0") : "#c9ced3", stroke: p.is_alive ? "#228b22" : "#59616b",
         "stroke-dasharray": p.is_alive ? "none" : "5 3" }),
         svg("text", { x, y: top + h / 2 + 5, fill: "#17243d", "font-weight": i ? 400 : 700 }, p.label.length > 17 ? p.label.slice(0, 16) + "…" : p.label),
         svg("title", {}, p.name));
