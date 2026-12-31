@@ -78,7 +78,7 @@ function drawFull(box, tree, open, focus, side, bar) {
     const wifeY = a.y + 40 + g * 22 + 11, dir = g % 2 ? -1 : 1, lane = a.x + dir * (83 + Math.floor(g / 2) * 5);
     const branch = !many ? d : side ? `M${a.x - 77} ${wifeY}H${a.x - 90 - g * 12}V${b.y + 20}H${b.x + 77}`
       : `M${a.x + dir * 77} ${wifeY}H${lane}V${b.y - 14 - g * 10}H${b.x}V${b.y}`;
-    root.append(svg("path", { d: branch, fill: "none", stroke: "#7d8b86", "stroke-width": 2 }));
+    root.append(svg("path", { d: branch, fill: "none", stroke: "#8aa393", "stroke-width": 2 }));
   }
   const defs = svg("defs", {}), hatch = svg("pattern", { id: "ended", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
   hatch.append(svg("rect", { width: 3, height: 7, fill: "#4b5563", "fill-opacity": 0.28 }));
@@ -90,14 +90,14 @@ function drawFull(box, tree, open, focus, side, bar) {
     [tree.brief(n.id), ...n.spouses].forEach((p, i) => {
       const g = svg("g", { cursor: "pointer" }), top = i ? y + 40 + (i - 1) * 22 : y, h = i ? 22 : 40;
       g.append(svg("rect", { x: x - 77, y: top, width: 154, height: h, rx: p.gender === "female" ? 14 : 3,
-        fill: p.is_alive ? (p.gender === "female" ? "#f5e9ee" : "#e2efe0") : "#c9ced3", stroke: p.is_alive ? "#228b22" : "#59616b",
+        fill: p.is_alive ? (p.gender === "female" ? "#f5e3e6" : "#dcebdf") : "#d3d8d3", stroke: p.is_alive ? "#1f4d36" : "#59635c",
         "stroke-dasharray": p.is_alive ? "none" : "5 3" }),
-        svg("text", { x, y: top + h / 2 + 5, fill: "#17243d", "font-weight": i ? 400 : 700 }, p.label.length > 17 ? p.label.slice(0, 16) + "…" : p.label),
+        svg("text", { x, y: top + h / 2 + 5, fill: "#15271d", "font-weight": i ? 400 : 700 }, p.label.length > 17 ? p.label.slice(0, 16) + "…" : p.label),
         svg("title", {}, p.name));
-      if (i) for (const dx of [62, 68]) g.append(svg("circle", { cx: x + dx, cy: top + 11, r: 4.5, fill: "none", stroke: "#17243d" }));
+      if (i) for (const dx of [62, 68]) g.append(svg("circle", { cx: x + dx, cy: top + 11, r: 4.5, fill: "none", stroke: "#15271d" }));
       if (i && p.status !== "current") g.querySelector("text").before(
         svg("rect", { x: x - 77, y: top, width: 154, height: h, rx: p.gender === "female" ? 14 : 3, fill: "url(#ended)" }));
-      if (focus.includes(p.id)) g.append(svg("rect", { x: x - 80, y: top - 3, width: 160, height: h + 6, rx: 8, fill: "none", stroke: "#e08a00", "stroke-width": 3, class: "pulse" }));
+      if (focus.includes(p.id)) g.append(svg("rect", { x: x - 80, y: top - 3, width: 160, height: h + 6, rx: 8, fill: "none", stroke: "#c4872f", "stroke-width": 3, class: "pulse" }));
       g.addEventListener("click", () => moved || open(p.id));
       root.append(g);
     });
@@ -166,4 +166,20 @@ function drawFull(box, tree, open, focus, side, bar) {
   }
   box.replaceChildren(bar, root, el("small", "أخضر أو وردي: على قيد الحياة. رمادي بإطار متقطع: متوفى. الحلقتان: زوج أو زوجة. التظليل المخطط: زواج منتهٍ."));
   start();
+}
+
+export function ask(text) {
+  const d = el("dialog", null, "confirm"), form = el("form"), row = el("div", null, "row");
+  form.method = "dialog";
+  const yes = el("button", "تأكيد", "danger"), no = el("button", "إلغاء", "quiet");
+  yes.value = "yes"; no.value = "";
+  row.append(no, yes); form.append(el("p", text), row); d.append(form); document.body.append(d);
+  d.showModal(); no.focus();
+  return new Promise((done) => d.addEventListener("close", () => { d.remove(); done(d.returnValue === "yes"); }));
+}
+// علامة التحميل على زر الإجراء
+export async function working(b, job) {
+  if (!b) return job;
+  b.classList.add("loading"); b.disabled = true;
+  try { return await job; } finally { b.classList.remove("loading"); b.disabled = false; }
 }

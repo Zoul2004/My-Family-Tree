@@ -1,7 +1,7 @@
 import { Tree, marriageText } from "./lineage.js";
 import { unseal, rows, toB64, remoteInbox } from "./store.js";
-import { $, el, card, drawTree, decorate, skeleton, enter } from "./ui.js";
-const KEY = "family_passcode"; // يبقى حتى الضغط على خروج
+import { $, el, card, drawTree, decorate, skeleton, enter, ask as confirmBox, working } from "./ui.js";
+const KEY = "family_passcode"; // يبقى حتى تسجيل الخروج
 let inboxUrl = null, tree = null, current = null, focus = [];
 document.querySelectorAll("button").forEach(decorate);
 
@@ -69,8 +69,8 @@ function person(v) {
 window.addEventListener("hashchange", route);
 $("#login-form").onsubmit = async (e) => {
   e.preventDefault();
-  try { await load(new FormData(e.target).get("passcode")); e.target.reset(); }
-  catch (err) { ask(err); e.target.querySelector(".msg").textContent = err.message; }
+  try { await working(e.submitter, load(new FormData(e.target).get("passcode"))); e.target.reset(); }
+  catch (err) { ask(); e.target.querySelector(".msg").textContent = err.message; }
 };
 $("#search").onsubmit = (e) => {
   e.preventDefault();
@@ -78,21 +78,21 @@ $("#search").onsubmit = (e) => {
   $("#results").replaceChildren(...(found.length ? found.map((p) => card({ ...p, label: p.name }, open)) : [el("span", "لا نتائج")]));
 };
 $("#all").onclick = () => { if (location.hash) location.hash = ""; else route(); };
-$("#logout").onclick = () => { localStorage.removeItem(KEY); location.href = location.pathname; };
+$("#logout").onclick = async () => { if (!(await confirmBox("تسجيل الخروج؟"))) return; localStorage.removeItem(KEY); location.href = location.pathname; };
 $("#report").onclick = () => { $("#about").textContent = current ? "بخصوص: " + tree.title(current) : ""; $("#dialog").showModal(); };
 $("#close").onclick = () => $("#dialog").close();
 $("#report-form").onsubmit = async (e) => {
   e.preventDefault();
   if (inboxUrl) {
     const form = e.target, msg = form.querySelector(".msg"), button = e.submitter;
-    button.disabled = true;
+    button.classList.add("loading"); button.disabled = true;
     msg.textContent = "جارٍ الإرسال…";
     try {
       await remoteInbox(inboxUrl, { ...Object.fromEntries(new FormData(form)), action: "submit", target_id: current });
       form.reset();
       msg.textContent = "وصل بلاغك للمشرفين.";
     } catch (err) { msg.textContent = "تعذر الإرسال: " + err.message; }
-    button.disabled = false;
+    button.classList.remove("loading"); button.disabled = false;
     return;
   }
   const code = "FT1:" + toB64(JSON.stringify({ ...Object.fromEntries(new FormData(e.target)), target_id: current }));
@@ -104,5 +104,5 @@ $("#report-form").onsubmit = async (e) => {
   e.target.querySelector(".msg").replaceChildren("أرسل هذا الرمز لمسؤول الشجرة:", box, share);
 };
 const saved = localStorage.getItem(KEY);
-const ask = (err) => { if (err?.message?.includes("غير صحيحة")) localStorage.removeItem(KEY); $("#app").hidden = true; $("#login").hidden = false; };
+const ask = (err) => { if (err?.message.includes("غير صحيحة")) localStorage.removeItem(KEY); if (err) $("#login .msg").textContent = err.message; $("#app").hidden = true; $("#login").hidden = false; };
 if (saved) load(saved).catch(ask); else ask();
